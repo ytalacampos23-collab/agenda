@@ -714,7 +714,7 @@ export default function App() {
     const sources = visitTopics.filter(topic => eligibleStatuses.includes(topic.status) && (visits.find(item => item.id === topic.visit_id)?.visit_date ?? '') < visit.visit_date && !visitTopics.some(copy => copy.origin_topic_id === topic.id))
     const carriedTopics: VisitTopic[] = sources.filter(topic => !visitTopics.some(copy => copy.visit_id === visit.id && copy.origin_topic_id === topic.id)).map(topic => ({
       ...topic, id: crypto.randomUUID(), visit_id: visit.id, user_id: userId, origin_topic_id: topic.id,
-      observations: [topic.observations, 'Continuidade automática da ata de ' + (visits.find(item => item.id === topic.visit_id)?.visit_date ?? '')].filter(Boolean).join(' · ') || null
+      observations: '<p><strong>Continuidade automática da ata de ' + (visits.find(item => item.id === topic.visit_id)?.visit_date ?? '') + '</strong></p>' + safeRichHtml(topic.observations)
     }))
     const next = [visit, ...visits].sort((a,b) => b.visit_date.localeCompare(a.visit_date))
     const nextTopics = [...visitTopics, ...carriedTopics]
