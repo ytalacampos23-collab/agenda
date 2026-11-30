@@ -72,9 +72,10 @@
 .format-button:hover{background:#eef4ef;border-color:#cbd9cf}
 
 /* Expansão das atas registradas */
-.visit-card-wrap{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px}
+.visit-card-wrap{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:start;gap:8px}
 .visit-card-wrap>.visit-card{grid-column:1;grid-row:1}
-.visit-card-wrap>.danger-icon{grid-column:2;grid-row:1;align-self:center}
+.visit-card-wrap>.icon-button:not(.danger-icon){grid-column:2;grid-row:1;align-self:center;color:#285c58;min-width:36px}
+.visit-card-wrap>.danger-icon{grid-column:3;grid-row:1;align-self:center}
 .visit-card svg{transition:transform .18s ease}
 .visit-card.expanded svg{transform:rotate(180deg)}
 .visit-topics-preview{grid-column:1/-1;background:#f8fbf9;border:1px solid #e6ede9;border-radius:9px;padding:12px 14px;margin-top:-2px}
