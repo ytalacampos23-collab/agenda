@@ -253,8 +253,48 @@ export default function App() {
     const range = selection?.rangeCount ? selection.getRangeAt(0) : null
     const selectionInsideField = !!range && field.contains(range.commonAncestorContainer)
     if (!selectionInsideField) field.focus()
-    const applied = document.execCommand('hiliteColor', false, '#fff176')
-    if (!applied) document.execCommand('backColor', false, '#fff176')
+    if (!selectionInsideField || !range || range.collapsed) return
+    const walker = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+    let node: Node | null
+    let any = false, allMarked = true
+    while ((node = walker.nextNode())) {
+      if (!range.intersectsNode(node)) continue
+      const start = node === range.startContainer ? range.startOffset : 0
+      const end = node === range.endContainer ? range.endOffset : (node.textContent?.length ?? 0)
+      if (end <= start) continue
+      any = true
+      let parent = node.parentElement, marked = false
+      while (parent && parent !== field) {
+        if (parent.tagName === 'MARK' || /#fff176|yellow|rgb\(255,\s*241,\s*118\)/i.test(parent.style.backgroundColor || parent.style.background)) { marked = true; break }
+        parent = parent.parentElement
+      }
+      if (!marked) allMarked = false
+    }
+    if (!any) return
+    const pre = document.createRange(); pre.selectNodeContents(field); pre.setEnd(range.startContainer,range.startOffset)
+    const startOffset = pre.toString().length, endOffset = startOffset + range.toString().length
+    // Normalize semantic marks to editable background spans without changing text nodes.
+    for (const mark of Array.from(field.querySelectorAll('mark'))) {
+      const span = document.createElement('span'); span.style.backgroundColor = '#fff176'
+      mark.parentNode?.insertBefore(span, mark)
+      while (mark.firstChild) span.appendChild(mark.firstChild)
+      mark.remove()
+    }
+    // Restore selection using text offsets, because moving mark children can reset a live range.
+    const restored = document.createRange()
+    const tw = document.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+    let offset = 0, started = false, n: Node | null
+    while ((n = tw.nextNode())) {
+      const len = n.textContent?.length ?? 0
+      if (!started && startOffset < offset + len) { restored.setStart(n,startOffset-offset); started=true }
+      if (started && endOffset <= offset+len) { restored.setEnd(n,endOffset-offset); break }
+      offset += len
+    }
+    if (!started) return
+    selection?.removeAllRanges(); selection?.addRange(restored)
+    const color = allMarked ? 'transparent' : '#fff176'
+    const applied = document.execCommand('hiliteColor', false, color)
+    if (!applied) document.execCommand('backColor', false, color)
     update(field.innerHTML)
   }
   function applyStructureToNotes(ref: { current: HTMLDivElement | null }, command: 'formatBlock' | 'insertUnorderedList' | 'insertOrderedList', value: string | undefined, update: (value: string) => void) {
