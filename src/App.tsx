@@ -159,6 +159,7 @@ export default function App() {
   const [sessionReady, setSessionReady] = useState(false)
   const [authVerified, setAuthVerified] = useState(false)
   const [userEmail, setUserEmail] = useState('')
+  const [isOnline, setIsOnline] = useState(navigator.onLine)
   const [userId, setUserId] = useState('')
   const [access,setAccess]=useState<{id:string;admin:boolean;permissions:Record<string,Record<string,boolean>>}|null>(null)
   const allowed=(page:string,op='read')=>!!access&&access.id===userId&&(access.admin||access.permissions[page]?.[op]===true)
@@ -166,7 +167,6 @@ export default function App() {
   useEffect(()=>{setAccess(null);if(!userId||!authVerified||!isOnline||!supabase)return;let live=true;const check=async()=>{try{const a=await supabase!.rpc('is_platform_admin');if(a.error)throw a.error;if(a.data===true){if(live)setAccess({id:userId,admin:true,permissions:{}});return}const p=await supabase!.from('platform_users').select('active,permissions').eq('user_id',userId).maybeSingle();if(p.error||!p.data?.active)throw new Error('Acesso bloqueado');if(live)setAccess({id:userId,admin:false,permissions:p.data.permissions??{}})}catch{if(live){setAccess(null);setTasks([]);setVisits([]);setVisitTopics([]);setLibraryItems([]);setAgendaNotes([]);setGeneralLibraryItems([]);setHistoryEvents([]);Object.keys(sessionStorage).filter(k=>k.startsWith('wattwise:'+userId+':')).forEach(k=>sessionStorage.removeItem(k));void supabase!.auth.signOut({scope:'local'})}}};void check();const timer=window.setInterval(()=>void check(),15000);return()=>{live=false;clearInterval(timer)}},[userId,authVerified,isOnline])
   const sectionPage={agenda:'agenda',visitas:'cemig',biblioteca:'library',ouvidoria:'audit',historico:'admin',users:'admin'}
   useEffect(()=>{if(!access||access.id!==userId||access.admin)return;const keys=['agenda','visitas','biblioteca','ouvidoria'] as const;if(!allowed(sectionPage[section])){const first=keys.find(k=>allowed(sectionPage[k]));if(first)setSection(first)}},[access,section,userId])
-  const [isOnline, setIsOnline] = useState(navigator.onLine)
   const [syncing, setSyncing] = useState(false)
   const [syncFailed, setSyncFailed] = useState(false)
   const [pendingCount, setPendingCount] = useState(0)
