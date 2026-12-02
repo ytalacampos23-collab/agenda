@@ -409,7 +409,10 @@ export default function App() {
     // A atualização visual já é feita localmente; a busca remota não deve limpar a interface.
     setPendingCount(readJson<PendingChange[]>(queueKey(userId), []).length + readJson<PendingVisitChange[]>(visitQueueKey(userId), []).length)
     let cancelled = false
+    let running = false
     const sync = async () => {
+      if (cancelled || running) return
+      running = true
       setSyncing(true)
       try {
         let queue = readJson<PendingChange[]>(queueKey(userId), [])
@@ -445,15 +448,18 @@ export default function App() {
           if (visitResult.error) throw visitResult.error
           if (topicResult.error) throw topicResult.error
           const [taskHistory, topicHistory] = await Promise.all([supabase!.from('task_events').select('id,created_at,event_type,old_value,new_value').order('created_at',{ascending:false}).limit(100), supabase!.from('visit_topic_events').select('id,created_at,event_type,old_value,new_value').order('created_at',{ascending:false}).limit(150)])
+          if (cancelled) return
           if (taskHistory.error) throw taskHistory.error
           if (topicHistory.error) throw topicHistory.error
           setHistoryEvents([...(taskHistory.data ?? []).map(e => ({...e,entity_type:'Atividade' as const})), ...(topicHistory.data ?? []).map(e => ({...e,entity_type:'Assunto' as const}))].sort((a,b) => b.created_at.localeCompare(a.created_at)))
           setVisits((visitResult.data ?? []) as Visit[]); saveVisitsCache(userId, (visitResult.data ?? []) as Visit[])
           setVisitTopics((topicResult.data ?? []) as VisitTopic[]); saveTopicsCache(userId, (topicResult.data ?? []) as VisitTopic[])
           const libraryResult = await supabase!.from('cemig_library_items').select('id,user_id,kind,title,content,created_at,updated_at').order('created_at', { ascending: false })
+          if (cancelled) return
           if (libraryResult.error) throw libraryResult.error
           setLibraryItems((libraryResult.data ?? []) as LibraryItem[])
           const notesResult = await supabase!.from('agenda_notes').select('id,user_id,title,content,created_at,updated_at').order('created_at', { ascending: false })
+          if (cancelled) return
           if (notesResult.error) throw notesResult.error
           setAgendaNotes((notesResult.data ?? []) as AgendaNote[])
           setPendingCount(readJson<PendingChange[]>(queueKey(userId), []).length + readJson<PendingVisitChange[]>(visitQueueKey(userId), []).length)
@@ -466,10 +472,17 @@ export default function App() {
           .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
         const reason = reasonParts.join(' | ') || (typeof e === 'string' ? e : 'Não foi possível obter os detalhes do erro.')
         if (!cancelled) { setSyncFailed(true); setError('Sincronização pendente. Seus dados continuam salvos neste dispositivo. Motivo: ' + reason) }
-      } finally { if (!cancelled) setSyncing(false) }
+      } finally { running = false; if (!cancelled) setSyncing(false) }
     }
     void sync()
-    return () => { cancelled = true }
+    const refreshShared = () => {
+      if (document.visibilityState !== 'visible' || running || cancelled || !allowed('cemig','read')) return
+      if (readJson<PendingChange[]>(queueKey(userId), []).length || readJson<PendingVisitChange[]>(visitQueueKey(userId), []).length) return
+      void sync()
+    }
+    const timer = window.setInterval(refreshShared, 5000)
+    window.addEventListener('focus', refreshShared)
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener('focus', refreshShared) }
   }, [userId, isOnline, syncVersion, authVerified, access?.id, access?.admin])
 
   useEffect(() => { if (userId) setGeneralLibraryItems(readJson<LibraryItem[]>(generalLibraryStorageKey(userId), [])) }, [userId])
