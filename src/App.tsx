@@ -1,3 +1,9 @@
+const workspaceMemory = new Map<string,string>()
+const adminCachePrefix = 'wattwise:42e0d67e-081c-4663-a423-31286c8f17fb:'
+const workspaceStorage = {
+ getItem(key:string){return key.startsWith(adminCachePrefix)?sessionStorage.getItem(key):workspaceMemory.get(key)??null},
+ setItem(key:string,value:string){if(key.startsWith(adminCachePrefix))sessionStorage.setItem(key,value);else workspaceMemory.set(key,value)},
+}
 import UserManagement from './UserManagement'
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, CalendarClock, ClipboardList, History, Plus, Search, FileDown, FileSpreadsheet, Upload, ShieldCheck, Menu, X, CheckCircle2, Clock3, AlertCircle, ChevronDown, ChevronLeft, ChevronRight, LogOut, LoaderCircle, Trash2, Pencil, BookOpen, Copy, Save } from 'lucide-react'
@@ -126,17 +132,17 @@ const migrateUserCacheToSession = (id: string) => {
   const prefix = 'wattwise:' + id + ':'
   try {
     Object.keys(localStorage).filter(key => key.startsWith(prefix)).forEach(key => {
-      if (sessionStorage.getItem(key) === null) {
+      if (workspaceStorage.getItem(key) === null) {
         const value = localStorage.getItem(key)
-        if (value !== null) sessionStorage.setItem(key, value)
+        if (value !== null) workspaceStorage.setItem(key, value)
       }
       localStorage.removeItem(key)
     })
   } catch { /* Cache temporário indisponível. */ }
 }
-const readJson = <T,>(key: string, fallback: T): T => { try { const raw = sessionStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback } catch { return fallback } }
-const savePending = (id: string, queue: PendingChange[]) => sessionStorage.setItem(queueKey(id), JSON.stringify(queue))
-const saveTaskCache = (id: string, tasks: Task[]) => sessionStorage.setItem(cacheKey(id), JSON.stringify(tasks))
+const readJson = <T,>(key: string, fallback: T): T => { try { const raw = workspaceStorage.getItem(key); return raw ? JSON.parse(raw) as T : fallback } catch { return fallback } }
+const savePending = (id: string, queue: PendingChange[]) => workspaceStorage.setItem(queueKey(id), JSON.stringify(queue))
+const saveTaskCache = (id: string, tasks: Task[]) => workspaceStorage.setItem(cacheKey(id), JSON.stringify(tasks))
 const visitCacheKey = (id: string) => 'wattwise:' + id + ':visits'
 const topicCacheKey = (id: string) => 'wattwise:' + id + ':visit-topics'
 const visitQueueKey = (id: string) => 'wattwise:' + id + ':visit-queue'
@@ -164,7 +170,7 @@ export default function App() {
   const [access,setAccess]=useState<{id:string;admin:boolean;permissions:Record<string,Record<string,boolean>>}|null>(null)
   const allowed=(page:string,op='read')=>!!access&&access.id===userId&&(access.admin||access.permissions[page]?.[op]===true)
   const ownerId='42e0d67e-081c-4663-a423-31286c8f17fb'
-  useEffect(()=>{setAccess(null);if(!userId||!authVerified||!isOnline||!supabase)return;let live=true;const check=async()=>{try{const a=await supabase!.rpc('is_platform_admin');if(a.error)throw a.error;if(a.data===true){if(live)setAccess({id:userId,admin:true,permissions:{}});return}const p=await supabase!.from('platform_users').select('active,permissions').eq('user_id',userId).maybeSingle();if(p.error||!p.data?.active)throw new Error('Acesso bloqueado');if(live)setAccess({id:userId,admin:false,permissions:p.data.permissions??{}})}catch{if(live){setAccess(null);setTasks([]);setVisits([]);setVisitTopics([]);setLibraryItems([]);setAgendaNotes([]);setGeneralLibraryItems([]);setHistoryEvents([]);Object.keys(sessionStorage).filter(k=>k.startsWith('wattwise:'+userId+':')).forEach(k=>sessionStorage.removeItem(k));void supabase!.auth.signOut({scope:'local'})}}};void check();const timer=window.setInterval(()=>void check(),15000);return()=>{live=false;clearInterval(timer)}},[userId,authVerified,isOnline])
+  useEffect(()=>{setAccess(null);workspaceMemory.clear();if(!userId||!authVerified||!isOnline||!supabase)return;let live=true;const check=async()=>{try{const a=await supabase!.rpc('is_platform_admin');if(a.error)throw a.error;if(a.data===true){if(live)setAccess({id:userId,admin:true,permissions:{}});return}const p=await supabase!.from('platform_users').select('active,permissions').eq('user_id',userId).maybeSingle();if(p.error||!p.data?.active)throw new Error('Acesso bloqueado');if(live)setAccess(previous=>{const next={id:userId,admin:false,permissions:p.data.permissions??{}};if(previous&&JSON.stringify(previous.permissions)!==JSON.stringify(next.permissions)){workspaceMemory.clear();window.location.reload()}return next})}catch{if(live){setAccess(null);setTasks([]);setVisits([]);setVisitTopics([]);setLibraryItems([]);setAgendaNotes([]);setGeneralLibraryItems([]);setHistoryEvents([]);Object.keys(sessionStorage).filter(k=>k.startsWith('wattwise:'+userId+':')).forEach(k=>sessionStorage.removeItem(k));void supabase!.auth.signOut({scope:'local'})}}};void check();const timer=window.setInterval(()=>void check(),15000);return()=>{live=false;clearInterval(timer)}},[userId,authVerified,isOnline])
   const sectionPage={agenda:'agenda',visitas:'cemig',biblioteca:'library',ouvidoria:'audit',historico:'admin',users:'admin'}
   useEffect(()=>{if(!access||access.id!==userId||access.admin)return;const keys=['agenda','visitas','biblioteca','ouvidoria'] as const;if(!allowed(sectionPage[section])){const first=keys.find(k=>allowed(sectionPage[k]));if(first)setSection(first)}},[access,section,userId])
   const [syncing, setSyncing] = useState(false)
@@ -371,7 +377,7 @@ export default function App() {
         const { data: userData, error: userError } = await supabase!.auth.getUser()
         if (userError) throw userError
         if (active && userData.user && userData.user.id === sessionData.session.user.id) {
-          migrateUserCacheToSession(userData.user.id)
+          if(userData.user.id===ownerId)migrateUserCacheToSession(userData.user.id)
           setUserEmail(userData.user.email ?? '')
           setUserId(userData.user.id)
           setAuthVerified(true)
@@ -382,7 +388,7 @@ export default function App() {
     }
     void verifySession()
     const { data: listener } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') {
+      if (event === 'SIGNED_OUT') { workspaceMemory.clear();
         setAuthVerified(false); setUserEmail(''); setUserId('')
         setTasks([]); setVisits([]); setVisitTopics([]); setLibraryItems([]); setGeneralLibraryItems([]); setAgendaNotes([]); setHistoryEvents([]); setPendingCount(0); setSelectedVisitId('')
       }
@@ -409,7 +415,7 @@ export default function App() {
         let queue = readJson<PendingChange[]>(queueKey(userId), [])
         for (const change of queue) {
           const row = { ...change.task, user_id: ownerId, deleted_at: change.deleted_at }
-          const result = await supabase!.from('tasks').upsert(row, { onConflict: 'id' })
+          const existing=await supabase!.from('tasks').select('id').eq('id',row.id).maybeSingle(); if(existing.error)throw existing.error; const op=change.deleted_at?'delete':existing.data?'update':'create'; if(!allowed('agenda',op))throw new Error('Operação não autorizada'); const result=change.deleted_at&&!access.admin?await supabase!.from('tasks').delete().eq('id',row.id).select('id').single():existing.data?await supabase!.from('tasks').update(row).eq('id',row.id).select('id').single():await supabase!.from('tasks').insert(row).select('id').single()
           if (result.error) throw result.error
           queue = queue.filter(item => item.id !== change.id)
           savePending(userId, queue)
@@ -417,10 +423,10 @@ export default function App() {
         }
         let visitChanges = readJson<PendingVisitChange[]>(visitQueueKey(userId), [])
         for (const change of [...visitChanges].sort((a,b) => { const rank = (x: PendingVisitChange) => x.action === 'delete' ? (x.table === 'visit_topics' ? 0 : x.table === 'visits' ? 1 : 2) : (x.table === 'visits' ? 3 : x.table === 'visit_topics' ? 4 : 5); return rank(a) - rank(b) })) {
-          const result = change.action === 'delete' ? await supabase!.from(change.table).delete().eq('id', change.id) : await supabase!.from(change.table).upsert(change.record as any, { onConflict: 'id' })
+          const existing=await supabase!.from(change.table).select('id').eq('id',change.id).maybeSingle();if(existing.error)throw existing.error;const op=change.action==='delete'?'delete':existing.data?'update':'create';if(!allowed('cemig',op))throw new Error('Operação não autorizada');const result=change.action==='delete'?await supabase!.from(change.table).delete().eq('id',change.id).select('id').single():existing.data?await supabase!.from(change.table).update(change.record as any).eq('id',change.id).select('id').single():await supabase!.from(change.table).insert(change.record as any).select('id').single()
           if (result.error) throw result.error
           visitChanges = visitChanges.filter(item => !(item.table === change.table && item.id === change.id))
-          sessionStorage.setItem(visitQueueKey(userId), JSON.stringify(visitChanges))
+          workspaceStorage.setItem(visitQueueKey(userId), JSON.stringify(visitChanges))
         }
         const result = await supabase!.from('tasks').select('id,title,description,category,due_date,due_time,status,priority,assigned_to,show_on_calendar,deleted_at').order('due_date', { ascending: true })
         if (result.error) throw result.error
@@ -468,14 +474,14 @@ export default function App() {
 
   useEffect(() => { if (userId) setGeneralLibraryItems(readJson<LibraryItem[]>(generalLibraryStorageKey(userId), [])) }, [userId])
 
-  const saveVisitsCache = (id: string, rows: Visit[]) => sessionStorage.setItem(visitCacheKey(id), JSON.stringify(rows))
-  const saveTopicsCache = (id: string, rows: VisitTopic[]) => sessionStorage.setItem(topicCacheKey(id), JSON.stringify(rows))
+  const saveVisitsCache = (id: string, rows: Visit[]) => workspaceStorage.setItem(visitCacheKey(id), JSON.stringify(rows))
+  const saveTopicsCache = (id: string, rows: VisitTopic[]) => workspaceStorage.setItem(topicCacheKey(id), JSON.stringify(rows))
 
   function queueVisitChange(table: PendingVisitChange['table'], record: Visit | VisitTopic | TopicTransfer) {
     if (!userId) return
     const queue = readJson<PendingVisitChange[]>(visitQueueKey(userId), [])
     const next = [...queue.filter(item => !(item.table === table && item.id === record.id)), { table, id: record.id, record, action: 'upsert' as const }]
-    sessionStorage.setItem(visitQueueKey(userId), JSON.stringify(next))
+    workspaceStorage.setItem(visitQueueKey(userId), JSON.stringify(next))
     setPendingCount(readJson<PendingChange[]>(queueKey(userId), []).length + next.length)
     setSyncVersion(v => v + 1)
   }
@@ -485,7 +491,7 @@ export default function App() {
     if (!userId) return
     const queue = readJson<PendingVisitChange[]>(visitQueueKey(userId), [])
     const next = [...queue.filter(item => !(item.table === table && item.id === id)), { table, id, record, action: 'delete' as const }]
-    sessionStorage.setItem(visitQueueKey(userId), JSON.stringify(next))
+    workspaceStorage.setItem(visitQueueKey(userId), JSON.stringify(next))
     setPendingCount(readJson<PendingChange[]>(queueKey(userId), []).length + next.length)
     setSyncVersion(v => v + 1)
   }
@@ -494,11 +500,12 @@ export default function App() {
   function editLibraryItem(item: LibraryItem) { setLibraryKind(item.kind); setEditingLibraryItem(item.id); setLibraryTitle(item.title); setLibraryContent(item.content); setLibraryFormOpen(true) }
   async function saveLibraryItem(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('cemig',editingLibraryItem?'update':'create')) { setError('Operação não autorizada.'); return }
     if (!supabase || !userId || !libraryTitle.trim() || !libraryContent.trim()) return
     setLibraryBusy(true); setError('')
     try {
       const payload = { id: editingLibraryItem ?? crypto.randomUUID(), user_id: ownerId, kind: libraryKind, title: libraryTitle.trim(), content: libraryContent.trim() }
-      const result = await supabase.from('cemig_library_items').upsert(payload, { onConflict: 'id' }).select('id,user_id,kind,title,content,created_at,updated_at').single()
+      const result = await (editingLibraryItem?supabase.from('cemig_library_items').update(payload).eq('id',payload.id):supabase.from('cemig_library_items').insert(payload)).select('id,user_id,kind,title,content,created_at,updated_at').single()
       if (result.error) throw result.error
       setLibraryItems(current => [result.data as LibraryItem, ...current.filter(item => item.id !== payload.id)])
       resetLibraryForm(); setNotice('Registro salvo na biblioteca.')
@@ -506,6 +513,7 @@ export default function App() {
     finally { setLibraryBusy(false) }
   }
   async function deleteLibraryItem(item: LibraryItem) {
+    if (!allowed('cemig','delete')) { setError('Operação não autorizada.'); return }
     if (!supabase || !userId || !window.confirm('Excluir "' + item.title + '" da biblioteca?')) return
     setLibraryBusy(true)
     try {
@@ -523,21 +531,23 @@ export default function App() {
   function editGeneralLibraryItem(item: LibraryItem) { setGeneralLibraryKind(item.kind); setEditingGeneralLibraryItem(item.id); setGeneralLibraryTitle(item.title); setGeneralLibraryContent(item.content); setGeneralLibraryFormOpen(true) }
   function saveGeneralLibraryItem(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('library',editingGeneralLibraryItem?'update':'create')) { setError('Operação não autorizada.'); return }
     if (!userId || !generalLibraryTitle.trim() || !generalLibraryContent.trim()) return
     setGeneralLibraryBusy(true)
     try {
       const payload: LibraryItem = { id: editingGeneralLibraryItem ?? crypto.randomUUID(), user_id: ownerId, kind: generalLibraryKind, title: generalLibraryTitle.trim(), content: generalLibraryContent.trim(), updated_at: new Date().toISOString() }
       const updated = [payload, ...generalLibraryItems.filter(item => item.id !== payload.id)]
       setGeneralLibraryItems(updated)
-      sessionStorage.setItem(generalLibraryStorageKey(userId), JSON.stringify(updated))
+      workspaceStorage.setItem(generalLibraryStorageKey(userId), JSON.stringify(updated))
       resetGeneralLibraryForm(); setNotice('Registro salvo na Biblioteca.')
     } catch { setError('Não foi possível salvar na Biblioteca.') }
     finally { setGeneralLibraryBusy(false) }
   }
   function deleteGeneralLibraryItem(item: LibraryItem) {
+    if (!allowed('library','delete')) { setError('Operação não autorizada.'); return }
     if (!userId || !window.confirm('Excluir "' + item.title + '" da Biblioteca?')) return
     const updated = generalLibraryItems.filter(entry => entry.id !== item.id)
-    setGeneralLibraryItems(updated); sessionStorage.setItem(generalLibraryStorageKey(userId), JSON.stringify(updated))
+    setGeneralLibraryItems(updated); workspaceStorage.setItem(generalLibraryStorageKey(userId), JSON.stringify(updated))
     if (editingGeneralLibraryItem === item.id) resetGeneralLibraryForm()
     setNotice('Registro excluído da Biblioteca.')
   }
@@ -546,11 +556,12 @@ export default function App() {
   function editAgendaNote(note: AgendaNote) { setEditingAgendaNoteId(note.id); setAgendaNoteTitle(note.title); setAgendaNoteContent(note.content); setAgendaNoteFormOpen(true) }
   async function saveAgendaNote(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('agenda',editingAgendaNoteId?'update':'create')) { setError('Operação não autorizada.'); return }
     if (!supabase || !userId || !agendaNoteTitle.trim() || !agendaNoteContent.trim()) return
     setAgendaNoteBusy(true); setError('')
     try {
       const payload = { id: editingAgendaNoteId ?? crypto.randomUUID(), user_id: ownerId, title: agendaNoteTitle.trim(), content: agendaNoteContent.trim() }
-      const result = await supabase.from('agenda_notes').upsert(payload, { onConflict: 'id' }).select('id,user_id,title,content,created_at,updated_at').single()
+      const result = await (editingAgendaNoteId?supabase.from('agenda_notes').update(payload).eq('id',payload.id):supabase.from('agenda_notes').insert(payload)).select('id,user_id,title,content,created_at,updated_at').single()
       if (result.error) throw result.error
       setAgendaNotes(current => [result.data as AgendaNote, ...current.filter(item => item.id !== payload.id)])
       resetAgendaNoteForm(); setNotice('Anotação salva com sucesso.')
@@ -558,6 +569,7 @@ export default function App() {
     finally { setAgendaNoteBusy(false) }
   }
   async function deleteAgendaNote(note: AgendaNote) {
+    if (!allowed('agenda','delete')) { setError('Operação não autorizada.'); return }
     if (!supabase || !userId || !window.confirm('Excluir a anotação "' + note.title + '"?')) return
     setAgendaNoteBusy(true)
     try {
@@ -587,6 +599,7 @@ export default function App() {
   }
 
   function deleteVisit(id: string) {
+    if (!allowed('cemig','delete')) { setError('Operação não autorizada.'); return }
     const visit = visits.find(item => item.id === id)
     if (!visit || !userId) return
     if (!window.confirm('Excluir esta visita/ata e todos os assuntos vinculados? As continuidades desses assuntos em outras atas também serão excluídas. Esta ação não poderá ser desfeita.')) return
@@ -612,6 +625,7 @@ export default function App() {
   }
 
   function deleteVisitTopic(id: string) {
+    if (!allowed('cemig','delete')) { setError('Operação não autorizada.'); return }
     const topic = visitTopics.find(item => item.id === id)
     if (!topic || !userId) return
     if (!window.confirm('Excluir este assunto? As cópias de continuidade em outras atas também serão excluídas. Esta ação não poderá ser desfeita.')) return
@@ -648,7 +662,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    if (!userId || tasks.length === 0) return
+    if (!access?.admin || !userId || tasks.length === 0) return
     const rolledTasks = tasks.map(task =>
       task.category !== 'Reunião' && task.due_date < currentDate && task.status !== 'Concluído'
         ? { ...task, due_date: currentDate }
@@ -676,7 +690,7 @@ export default function App() {
       if (verifyError || !verified.user) throw verifyError ?? new Error('Não foi possível validar sua conta.')
       // Nunca mantém dados da conta anterior visíveis durante a troca de usuário.
       setTasks([]); setVisits([]); setVisitTopics([]); setLibraryItems([]); setGeneralLibraryItems([]); setAgendaNotes([]); setHistoryEvents([]); setPendingCount(0); setSelectedVisitId('')
-      migrateUserCacheToSession(verified.user.id)
+      workspaceMemory.clear(); if(verified.user.id===ownerId)migrateUserCacheToSession(verified.user.id)
       setUserEmail(verified.user.email ?? '')
       setUserId(verified.user.id)
       setAuthVerified(true)
@@ -686,6 +700,7 @@ export default function App() {
 
   async function addTask(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('agenda','create')) { setError('Operação não autorizada.'); return }
     if (!userId || !title.trim()) return
     setError(''); setNotice('')
     const task: Task = { id: crypto.randomUUID(), title: title.trim(), description: description.trim() || null, category, due_date: date, due_time: time || null, priority, assigned_to: assignedTo.trim() || null, show_on_calendar: showOnCalendar, status: 'A fazer', deleted_at: null }
@@ -698,6 +713,7 @@ export default function App() {
 
   function saveMeeting(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('agenda',editingMeetingId?'update':'create')) { setError('Operação não autorizada.'); return }
     if (!userId || !meetingTitle.trim()) return
     const existing = editingMeetingId ? tasks.find(item => item.id === editingMeetingId) : null
     const meeting: Task = {
@@ -725,6 +741,7 @@ export default function App() {
   }
 
   async function changeStatus(id: string, status: TaskStatus) {
+    if (!allowed('agenda','update')) { setError('Operação não autorizada.'); return }
     const task = tasks.find(t => t.id === id)
     if (!task) return
     const updated = { ...task, status, ...(status === 'Concluído' ? { due_date: today() } : {}) }
@@ -735,6 +752,7 @@ export default function App() {
   }
 
   async function deleteTask(id: string) {
+    if (!allowed('agenda','delete')) { setError('Operação não autorizada.'); return }
     if (!window.confirm('Deseja excluir esta atividade? Ela deixará de aparecer na agenda e será removida da sua conta após a sincronização.')) return
     const task = tasks.find(t => t.id === id)
     if (!task) return
@@ -745,6 +763,7 @@ export default function App() {
   }
   function saveEditedTask(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('agenda','update')) { setError('Operação não autorizada.'); return }
     if (!editingTask || !editingTask.title.trim()) return
     const updated = { ...editingTask, title: editingTask.title.trim(), description: editingTask.description?.trim() || null }
     const next = tasks.map(item => item.id === updated.id ? updated : item).sort((a,b) => a.due_date.localeCompare(b.due_date))
@@ -755,6 +774,7 @@ export default function App() {
 
   function addVisit(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('cemig','create')) { setError('Operação não autorizada.'); return }
     if (!userId || !visitTitle.trim()) return
     const visit: Visit = { id: crypto.randomUUID(), user_id: ownerId, visit_date: visitDate, title: visitTitle.trim(), participants: participants.trim() || null, cnpj_wisecoop: visitCnpj.trim() || null, notes: visitNotes.trim() || null }
     const eligibleStatuses: VisitTopic['status'][] = ['Pendente', 'Em andamento', 'Próxima semana']
@@ -775,11 +795,12 @@ export default function App() {
       })
     }
     setVisitTitle('Visita à Cemig'); setParticipants(''); setVisitCnpj(''); setVisitNotes('')
-    setNotice(isOnline ? `Ata registrada e sincronizada. ${carriedTopics.length ? carriedTopics.length + ' assunto(s) transferido(s) automaticamente.' : 'Nenhum assunto elegível para continuidade.'}` : `Ata salva neste dispositivo. ${carriedTopics.length ? carriedTopics.length + ' assunto(s) transferido(s) automaticamente.' : 'Nenhum assunto elegível para continuidade.'} Aguardará sincronização.`)
+    setNotice(isOnline ? `Ata registrada e aguardando sincronização. ${carriedTopics.length ? carriedTopics.length + ' assunto(s) transferido(s) automaticamente.' : 'Nenhum assunto elegível para continuidade.'}` : `Ata salva neste dispositivo. ${carriedTopics.length ? carriedTopics.length + ' assunto(s) transferido(s) automaticamente.' : 'Nenhum assunto elegível para continuidade.'} Aguardará sincronização.`)
   }
 
   function saveEditedVisit(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('cemig','update')) { setError('Operação não autorizada.'); return }
     if (!userId || !editingVisit || !editingVisit.title.trim()) return
     const updated: Visit = { ...editingVisit, title: editingVisit.title.trim(), participants: editingVisit.participants?.trim() || null, cnpj_wisecoop: editingVisit.cnpj_wisecoop?.trim() || null, notes: editingVisit.notes?.trim() || null }
     const next = visits.map(item => item.id === updated.id ? updated : item).sort((a,b) => b.visit_date.localeCompare(a.visit_date))
@@ -790,6 +811,7 @@ export default function App() {
 
   function addVisitTopic(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('cemig','create')) { setError('Operação não autorizada.'); return }
     if (!userId || !selectedVisitId || !topicTitle.trim()) return
     const topic: VisitTopic = { id: crypto.randomUUID(), visit_id: selectedVisitId, user_id: ownerId, category: topicCategory, title: topicTitle.trim(), description: topicDescription.trim() || null, responsible: topicResponsible.trim() || null, protocol: topicProtocol.trim() || null, due_date: topicDueDate || null, status: 'Pendente', observations: topicObservations.trim() || null }
     const next = [...visitTopics, topic]
@@ -1488,6 +1510,7 @@ export default function App() {
     popup.document.close()
   }
   function carryTopicForward(topic: VisitTopic) {
+    if (!allowed('cemig','create')) { setError('Operação não autorizada.'); return }
     if (!userId || !selectedVisitId || topic.visit_id === selectedVisitId) return
     const alreadyCarried = visitTopics.some(item => item.visit_id === selectedVisitId && item.origin_topic_id === topic.id)
     if (alreadyCarried) { setNotice('Este assunto já foi incluído nesta ata.'); return }
@@ -1500,6 +1523,7 @@ export default function App() {
   }
   function scheduleTopicForDate(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('cemig','create')) { setError('Operação não autorizada.'); return }
     const source = visitTopics.find(item => item.id === scheduledTopicId)
     if (!userId || !source || !scheduledDate) return
     const targetVisit = visits.find(item => item.visit_date === scheduledDate)
@@ -1530,6 +1554,7 @@ export default function App() {
   }
 
   function changeTopicStatus(id: string, status: VisitTopic['status']) {
+    if (!allowed('cemig','update')) { setError('Operação não autorizada.'); return }
     const topic = visitTopics.find(item => item.id === id)
     if (!topic) return
     const updated = { ...topic, status }
@@ -1540,6 +1565,7 @@ export default function App() {
 
   function saveEditedTopic(event: FormEvent) {
     event.preventDefault()
+    if (!allowed('cemig','update')) { setError('Operação não autorizada.'); return }
     if (!editingTopic || !userId || !editingTopic.title.trim()) return
     const updated: VisitTopic = { ...editingTopic, title: editingTopic.title.trim(), description: editingTopic.description?.trim() || null, responsible: editingTopic.responsible?.trim() || null, protocol: editingTopic.protocol?.trim() || null, due_date: editingTopic.due_date || null, observations: editingTopic.observations?.trim() || null }
     const next = visitTopics.map(item => item.id === updated.id ? updated : item)
