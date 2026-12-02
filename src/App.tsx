@@ -1,3 +1,4 @@
+import UserManagement from './UserManagement'
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarDays, CalendarClock, ClipboardList, History, Plus, Search, FileDown, FileSpreadsheet, Upload, ShieldCheck, Menu, X, CheckCircle2, Clock3, AlertCircle, ChevronDown, ChevronLeft, ChevronRight, LogOut, LoaderCircle, Trash2, Pencil, BookOpen, Copy, Save } from 'lucide-react'
 import ExcelJS from 'exceljs'
@@ -152,13 +153,19 @@ const today = () => { const d = new Date(); return [d.getFullYear(), String(d.ge
 const sortTopicsByCategory = (items: VisitTopic[]) => [...items].sort((a, b) => (b.category ?? 'Não categorizado').localeCompare(a.category ?? 'Não categorizado', 'pt-BR', { sensitivity: 'base' }) || a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' }))
 
 export default function App() {
-  const [section, setSection] = useState<'agenda' | 'visitas' | 'biblioteca' | 'ouvidoria' | 'historico'>('agenda')
+  const [section, setSection] = useState<'agenda' | 'visitas' | 'biblioteca' | 'ouvidoria' | 'historico' | 'users'>('agenda')
   const [visitPageTab, setVisitPageTab] = useState<'visits' | 'library'>('visits')
   const [agendaPageTab, setAgendaPageTab] = useState<'agenda' | 'meetings' | 'notes'>('agenda')
   const [sessionReady, setSessionReady] = useState(false)
   const [authVerified, setAuthVerified] = useState(false)
   const [userEmail, setUserEmail] = useState('')
   const [userId, setUserId] = useState('')
+  const [access,setAccess]=useState<{id:string;admin:boolean;permissions:Record<string,Record<string,boolean>>}|null>(null)
+  const allowed=(page:string,op='read')=>!!access&&access.id===userId&&(access.admin||access.permissions[page]?.[op]===true)
+  const ownerId='42e0d67e-081c-4663-a423-31286c8f17fb'
+  useEffect(()=>{setAccess(null);if(!userId||!authVerified||!isOnline||!supabase)return;let live=true;const check=async()=>{try{const a=await supabase!.rpc('is_platform_admin');if(a.error)throw a.error;if(a.data===true){if(live)setAccess({id:userId,admin:true,permissions:{}});return}const p=await supabase!.from('platform_users').select('active,permissions').eq('user_id',userId).maybeSingle();if(p.error||!p.data?.active)throw new Error('Acesso bloqueado');if(live)setAccess({id:userId,admin:false,permissions:p.data.permissions??{}})}catch{if(live){setAccess(null);setTasks([]);setVisits([]);setVisitTopics([]);setLibraryItems([]);setAgendaNotes([]);setGeneralLibraryItems([]);setHistoryEvents([]);Object.keys(sessionStorage).filter(k=>k.startsWith('wattwise:'+userId+':')).forEach(k=>sessionStorage.removeItem(k));void supabase!.auth.signOut({scope:'local'})}}};void check();const timer=window.setInterval(()=>void check(),15000);return()=>{live=false;clearInterval(timer)}},[userId,authVerified,isOnline])
+  const sectionPage={agenda:'agenda',visitas:'cemig',biblioteca:'library',ouvidoria:'audit',historico:'admin',users:'admin'}
+  useEffect(()=>{if(!access||access.id!==userId||access.admin)return;const keys=['agenda','visitas','biblioteca','ouvidoria'] as const;if(!allowed(sectionPage[section])){const first=keys.find(k=>allowed(sectionPage[k]));if(first)setSection(first)}},[access,section,userId])
   const [isOnline, setIsOnline] = useState(navigator.onLine)
   const [syncing, setSyncing] = useState(false)
   const [syncFailed, setSyncFailed] = useState(false)
@@ -391,7 +398,7 @@ export default function App() {
 
   useEffect(() => {
     if (!userId) return
-    if (!authVerified || !isOnline || !supabase) return
+    if (!authVerified || !isOnline || !supabase || !access || access.id!==userId) return
     // Mantém os dados atuais na tela enquanto a sincronização ocorre.
     // A atualização visual já é feita localmente; a busca remota não deve limpar a interface.
     setPendingCount(readJson<PendingChange[]>(queueKey(userId), []).length + readJson<PendingVisitChange[]>(visitQueueKey(userId), []).length)
@@ -401,7 +408,7 @@ export default function App() {
       try {
         let queue = readJson<PendingChange[]>(queueKey(userId), [])
         for (const change of queue) {
-          const row = { ...change.task, user_id: userId, deleted_at: change.deleted_at }
+          const row = { ...change.task, user_id: ownerId, deleted_at: change.deleted_at }
           const result = await supabase!.from('tasks').upsert(row, { onConflict: 'id' })
           if (result.error) throw result.error
           queue = queue.filter(item => item.id !== change.id)
@@ -457,7 +464,7 @@ export default function App() {
     }
     void sync()
     return () => { cancelled = true }
-  }, [userId, isOnline, syncVersion, authVerified])
+  }, [userId, isOnline, syncVersion, authVerified, access?.id, access?.admin])
 
   useEffect(() => { if (userId) setGeneralLibraryItems(readJson<LibraryItem[]>(generalLibraryStorageKey(userId), [])) }, [userId])
 
@@ -490,7 +497,7 @@ export default function App() {
     if (!supabase || !userId || !libraryTitle.trim() || !libraryContent.trim()) return
     setLibraryBusy(true); setError('')
     try {
-      const payload = { id: editingLibraryItem ?? crypto.randomUUID(), user_id: userId, kind: libraryKind, title: libraryTitle.trim(), content: libraryContent.trim() }
+      const payload = { id: editingLibraryItem ?? crypto.randomUUID(), user_id: ownerId, kind: libraryKind, title: libraryTitle.trim(), content: libraryContent.trim() }
       const result = await supabase.from('cemig_library_items').upsert(payload, { onConflict: 'id' }).select('id,user_id,kind,title,content,created_at,updated_at').single()
       if (result.error) throw result.error
       setLibraryItems(current => [result.data as LibraryItem, ...current.filter(item => item.id !== payload.id)])
@@ -502,7 +509,7 @@ export default function App() {
     if (!supabase || !userId || !window.confirm('Excluir "' + item.title + '" da biblioteca?')) return
     setLibraryBusy(true)
     try {
-      const result = await supabase.from('cemig_library_items').delete().eq('id', item.id).eq('user_id', userId)
+      const result = await supabase.from('cemig_library_items').delete().eq('id', item.id).eq('user_id', ownerId)
       if (result.error) throw result.error
       setLibraryItems(current => current.filter(entry => entry.id !== item.id))
       if (editingLibraryItem === item.id) resetLibraryForm()
@@ -519,7 +526,7 @@ export default function App() {
     if (!userId || !generalLibraryTitle.trim() || !generalLibraryContent.trim()) return
     setGeneralLibraryBusy(true)
     try {
-      const payload: LibraryItem = { id: editingGeneralLibraryItem ?? crypto.randomUUID(), user_id: userId, kind: generalLibraryKind, title: generalLibraryTitle.trim(), content: generalLibraryContent.trim(), updated_at: new Date().toISOString() }
+      const payload: LibraryItem = { id: editingGeneralLibraryItem ?? crypto.randomUUID(), user_id: ownerId, kind: generalLibraryKind, title: generalLibraryTitle.trim(), content: generalLibraryContent.trim(), updated_at: new Date().toISOString() }
       const updated = [payload, ...generalLibraryItems.filter(item => item.id !== payload.id)]
       setGeneralLibraryItems(updated)
       sessionStorage.setItem(generalLibraryStorageKey(userId), JSON.stringify(updated))
@@ -542,7 +549,7 @@ export default function App() {
     if (!supabase || !userId || !agendaNoteTitle.trim() || !agendaNoteContent.trim()) return
     setAgendaNoteBusy(true); setError('')
     try {
-      const payload = { id: editingAgendaNoteId ?? crypto.randomUUID(), user_id: userId, title: agendaNoteTitle.trim(), content: agendaNoteContent.trim() }
+      const payload = { id: editingAgendaNoteId ?? crypto.randomUUID(), user_id: ownerId, title: agendaNoteTitle.trim(), content: agendaNoteContent.trim() }
       const result = await supabase.from('agenda_notes').upsert(payload, { onConflict: 'id' }).select('id,user_id,title,content,created_at,updated_at').single()
       if (result.error) throw result.error
       setAgendaNotes(current => [result.data as AgendaNote, ...current.filter(item => item.id !== payload.id)])
@@ -554,7 +561,7 @@ export default function App() {
     if (!supabase || !userId || !window.confirm('Excluir a anotação "' + note.title + '"?')) return
     setAgendaNoteBusy(true)
     try {
-      const result = await supabase.from('agenda_notes').delete().eq('id', note.id).eq('user_id', userId)
+      const result = await supabase.from('agenda_notes').delete().eq('id', note.id).eq('user_id', ownerId)
       if (result.error) throw result.error
       setAgendaNotes(current => current.filter(item => item.id !== note.id))
       if (editingAgendaNoteId === note.id) resetAgendaNoteForm()
@@ -749,11 +756,11 @@ export default function App() {
   function addVisit(event: FormEvent) {
     event.preventDefault()
     if (!userId || !visitTitle.trim()) return
-    const visit: Visit = { id: crypto.randomUUID(), user_id: userId, visit_date: visitDate, title: visitTitle.trim(), participants: participants.trim() || null, cnpj_wisecoop: visitCnpj.trim() || null, notes: visitNotes.trim() || null }
+    const visit: Visit = { id: crypto.randomUUID(), user_id: ownerId, visit_date: visitDate, title: visitTitle.trim(), participants: participants.trim() || null, cnpj_wisecoop: visitCnpj.trim() || null, notes: visitNotes.trim() || null }
     const eligibleStatuses: VisitTopic['status'][] = ['Pendente', 'Em andamento', 'Próxima semana']
     const sources = visitTopics.filter(topic => eligibleStatuses.includes(topic.status) && (visits.find(item => item.id === topic.visit_id)?.visit_date ?? '') < visit.visit_date && !visitTopics.some(copy => copy.origin_topic_id === topic.id))
     const carriedTopics: VisitTopic[] = sources.filter(topic => !visitTopics.some(copy => copy.visit_id === visit.id && copy.origin_topic_id === topic.id)).map(topic => ({
-      ...topic, id: crypto.randomUUID(), visit_id: visit.id, user_id: userId, origin_topic_id: topic.id,
+      ...topic, id: crypto.randomUUID(), visit_id: visit.id, user_id: ownerId, origin_topic_id: topic.id,
       observations: '<p><strong>Continuidade automática da ata de ' + (visits.find(item => item.id === topic.visit_id)?.visit_date ?? '') + '</strong></p>' + safeRichHtml(topic.observations)
     }))
     const next = [visit, ...visits].sort((a,b) => b.visit_date.localeCompare(a.visit_date))
@@ -763,7 +770,7 @@ export default function App() {
       setVisitTopics(nextTopics); saveTopicsCache(userId, nextTopics)
       carriedTopics.forEach(topic => {
         queueVisitChange('visit_topics', topic)
-        const transfer: TopicTransfer = { id: crypto.randomUUID(), topic_id: topic.origin_topic_id!, from_visit_id: sources.find(source => source.id === topic.origin_topic_id)!.visit_id, to_visit_id: visit.id, user_id: userId }
+        const transfer: TopicTransfer = { id: crypto.randomUUID(), topic_id: topic.origin_topic_id!, from_visit_id: sources.find(source => source.id === topic.origin_topic_id)!.visit_id, to_visit_id: visit.id, user_id: ownerId }
         queueVisitChange('topic_transfers', transfer)
       })
     }
@@ -784,7 +791,7 @@ export default function App() {
   function addVisitTopic(event: FormEvent) {
     event.preventDefault()
     if (!userId || !selectedVisitId || !topicTitle.trim()) return
-    const topic: VisitTopic = { id: crypto.randomUUID(), visit_id: selectedVisitId, user_id: userId, category: topicCategory, title: topicTitle.trim(), description: topicDescription.trim() || null, responsible: topicResponsible.trim() || null, protocol: topicProtocol.trim() || null, due_date: topicDueDate || null, status: 'Pendente', observations: topicObservations.trim() || null }
+    const topic: VisitTopic = { id: crypto.randomUUID(), visit_id: selectedVisitId, user_id: ownerId, category: topicCategory, title: topicTitle.trim(), description: topicDescription.trim() || null, responsible: topicResponsible.trim() || null, protocol: topicProtocol.trim() || null, due_date: topicDueDate || null, status: 'Pendente', observations: topicObservations.trim() || null }
     const next = [...visitTopics, topic]
     setVisitTopics(next); saveTopicsCache(userId, next); queueVisitChange('visit_topics', topic)
     setTopicCategory('Troca de titularidade'); setTopicTitle(''); setTopicDescription(''); setTopicResponsible(''); setTopicProtocol(''); setTopicDueDate(''); setTopicObservations('')
@@ -1484,10 +1491,10 @@ export default function App() {
     if (!userId || !selectedVisitId || topic.visit_id === selectedVisitId) return
     const alreadyCarried = visitTopics.some(item => item.visit_id === selectedVisitId && item.origin_topic_id === topic.id)
     if (alreadyCarried) { setNotice('Este assunto já foi incluído nesta ata.'); return }
-    const carried: VisitTopic = { ...topic, id: crypto.randomUUID(), visit_id: selectedVisitId, user_id: userId, status: 'Pendente', origin_topic_id: topic.id, observations: [topic.observations, 'Continuidade do assunto registrado na ata de ' + (visits.find(v => v.id === topic.visit_id)?.visit_date ?? '')].filter(Boolean).join(' · ') || null }
+    const carried: VisitTopic = { ...topic, id: crypto.randomUUID(), visit_id: selectedVisitId, user_id: ownerId, status: 'Pendente', origin_topic_id: topic.id, observations: [topic.observations, 'Continuidade do assunto registrado na ata de ' + (visits.find(v => v.id === topic.visit_id)?.visit_date ?? '')].filter(Boolean).join(' · ') || null }
     const next = [...visitTopics, carried]
     setVisitTopics(next); saveTopicsCache(userId, next); queueVisitChange('visit_topics', carried)
-    const transfer: TopicTransfer = { id: crypto.randomUUID(), topic_id: topic.id, from_visit_id: topic.visit_id, to_visit_id: selectedVisitId, user_id: userId }
+    const transfer: TopicTransfer = { id: crypto.randomUUID(), topic_id: topic.id, from_visit_id: topic.visit_id, to_visit_id: selectedVisitId, user_id: ownerId }
     queueVisitChange('topic_transfers', transfer)
     setNotice('Assunto incluído nesta ata, mantendo o vínculo com a ata de origem.')
   }
@@ -1497,7 +1504,7 @@ export default function App() {
     if (!userId || !source || !scheduledDate) return
     const targetVisit = visits.find(item => item.visit_date === scheduledDate)
     const destination: Visit = targetVisit ?? {
-      id: crypto.randomUUID(), user_id: userId, visit_date: scheduledDate,
+      id: crypto.randomUUID(), user_id: ownerId, visit_date: scheduledDate,
       title: 'Ata programada - ' + new Date(scheduledDate + 'T12:00:00').toLocaleDateString('pt-BR'),
       participants: null, cnpj_wisecoop: null, notes: 'Ata criada automaticamente para receber assunto programado.'
     }
@@ -1510,13 +1517,13 @@ export default function App() {
       setVisits(nextVisits); saveVisitsCache(userId, nextVisits); queueVisitChange('visits', destination)
     }
     const scheduledCopy: VisitTopic = {
-      ...source, id: crypto.randomUUID(), visit_id: destination.id, user_id: userId,
+      ...source, id: crypto.randomUUID(), visit_id: destination.id, user_id: ownerId,
       status: 'Próxima semana', origin_topic_id: source.id,
       observations: [source.observations, 'Programado para a ata de ' + new Date(scheduledDate + 'T12:00:00').toLocaleDateString('pt-BR')].filter(Boolean).join(' · ') || null
     }
     const nextTopics = [...visitTopics, scheduledCopy]
     setVisitTopics(nextTopics); saveTopicsCache(userId, nextTopics); queueVisitChange('visit_topics', scheduledCopy)
-    queueVisitChange('topic_transfers', { id: crypto.randomUUID(), topic_id: source.id, from_visit_id: source.visit_id, to_visit_id: destination.id, user_id: userId })
+    queueVisitChange('topic_transfers', { id: crypto.randomUUID(), topic_id: source.id, from_visit_id: source.visit_id, to_visit_id: destination.id, user_id: ownerId })
     setSelectedVisitId(destination.id)
     setScheduledTopicId(''); setScheduledDate('')
     setNotice('Assunto programado para ' + new Date(scheduledDate + 'T12:00:00').toLocaleDateString('pt-BR') + '. A ata de destino foi criada ou reutilizada.')
@@ -1597,6 +1604,7 @@ export default function App() {
     { id: 'biblioteca' as const, label: 'Biblioteca', icon: BookOpen },
     { id: 'ouvidoria' as const, label: 'Auditoria', icon: ClipboardList },
     { id: 'historico' as const, label: 'Histórico', icon: History },
+    { id: 'users' as const, label: 'Gestão de Usuários', icon: ShieldCheck },
   ]
 
   if (!sessionReady) return <div className="auth-screen"><div className="auth-card"><LoaderCircle className="spin"/><p>Conectando ao Watt-Wise...</p></div></div>
@@ -1612,21 +1620,24 @@ export default function App() {
     <small className="auth-foot"><ShieldCheck size={14}/> Seus registros são separados por conta.</small>
   </form></div>
 
+  if (!access || access.id!==userId) return <div className="auth-screen"><div className="auth-card">Validando permissões... <button onClick={signOut}>Sair</button></div></div>
+  if (!allowed(sectionPage[section])) return <div className="auth-screen"><div className="auth-card">Nenhuma página autorizada. <button onClick={signOut}>Sair</button></div></div>
   return <div className="app-shell">
     <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
       <div className="brand"><div className="brand-mark">W</div><div><strong>Watt-Wise</strong><small>Organização & acompanhamento</small></div><button className="mobile-close" onClick={() => setMobileOpen(false)}><X size={18}/></button></div>
       <div className="nav-caption">ESPAÇO DE TRABALHO</div>
-      {nav.map(item => <button key={item.id} className={`nav-item ${section === item.id ? 'active' : ''}`} onClick={() => {setSection(item.id); if (item.id === 'visitas') setVisitPageTab('visits'); if (item.id === 'biblioteca') resetGeneralLibraryForm(); setMobileOpen(false)}}><item.icon size={18}/>{item.label}</button>)}
+      {nav.filter(item=>allowed(sectionPage[item.id])).map(item => <button key={item.id} className={`nav-item ${section === item.id ? 'active' : ''}`} onClick={() => {setSection(item.id); if (item.id === 'visitas') setVisitPageTab('visits'); if (item.id === 'biblioteca') resetGeneralLibraryForm(); setMobileOpen(false)}}><item.icon size={18}/>{item.label}</button>)}
       <div className="sidebar-bottom"><ShieldCheck size={17}/><span>Área privada</span><small>Conectado como {userEmail}</small></div>
     </aside>
     {mobileOpen && <button className="scrim" onClick={() => setMobileOpen(false)} aria-label="Fechar menu"/>}
     <main className="main">
       <header className="topbar"><button className="menu-button" onClick={() => setMobileOpen(true)}><Menu/></button><div className="breadcrumb">Watt-Wise <span>/</span> {nav.find(n => n.id === section)?.label}</div><div className={'sync-indicator ' + (!isOnline ? 'offline' : syncing ? 'syncing' : syncFailed ? 'pending' : pendingCount ? 'pending' : 'online')}><span className="sync-dot"/>{!isOnline ? 'Off-line' : syncing ? 'Sincronizando...' : syncFailed ? 'Falha na sincronização' : pendingCount ? pendingCount + ' pendente(s)' : 'Sincronizado'}</div><button className="profile" onClick={signOut} title="Sair da conta"><LogOut size={14}/> Sair <ChevronDown size={14}/></button></header>
       <div className="content">
-        <div className="welcome"><div><div className="eyebrow">PAINEL DE CONTROLE</div><h1>{section === 'agenda' ? 'Minha Agenda' : section === 'biblioteca' ? 'Biblioteca' : section === 'visitas' && visitPageTab === 'library' ? 'Biblioteca da Cemig' : section === 'visitas' ? 'Visita à Cemig' : section === 'ouvidoria' ? 'Auditoria' : 'Histórico'}</h1><p>{section === 'agenda' ? 'Organize suas atividades, reuniões e agendamentos.' : section === 'biblioteca' ? 'Organize mensagens prontas e documentos de uso geral, separados da Visita à Cemig.' : section === 'visitas' && visitPageTab === 'library' ? 'Consulte, cadastre e organize suas mensagens prontas da Cemig.' : section === 'visitas' ? 'Registre atas, encaminhamentos e pendências das visitas.' : section === 'ouvidoria' ? 'Área reservada para desenvolvimento dos registros e acompanhamentos da Auditoria.' : 'Acompanhe as movimentações registradas no sistema.'}</p></div><label className="date-chip"><CalendarDays size={16}/><span>Data</span><input aria-label="Selecionar data" type="date" value={selectedDashboardDate} onChange={e => { const day = e.target.value; setSelectedDashboardDate(day); setSelectedAgendaDate(day); setCalendarDate(day); setCalendarView('day') }}/></label></div>
+        <div className="welcome"><div><div className="eyebrow">PAINEL DE CONTROLE</div><h1>{section === 'users' ? 'Gestão de Usuários' : section === 'agenda' ? 'Minha Agenda' : section === 'biblioteca' ? 'Biblioteca' : section === 'visitas' && visitPageTab === 'library' ? 'Biblioteca da Cemig' : section === 'visitas' ? 'Visita à Cemig' : section === 'ouvidoria' ? 'Auditoria' : 'Histórico'}</h1><p>{section === 'agenda' ? 'Organize suas atividades, reuniões e agendamentos.' : section === 'biblioteca' ? 'Organize mensagens prontas e documentos de uso geral, separados da Visita à Cemig.' : section === 'visitas' && visitPageTab === 'library' ? 'Consulte, cadastre e organize suas mensagens prontas da Cemig.' : section === 'visitas' ? 'Registre atas, encaminhamentos e pendências das visitas.' : section === 'ouvidoria' ? 'Área reservada para desenvolvimento dos registros e acompanhamentos da Auditoria.' : 'Acompanhe as movimentações registradas no sistema.'}</p></div><label className="date-chip"><CalendarDays size={16}/><span>Data</span><input aria-label="Selecionar data" type="date" value={selectedDashboardDate} onChange={e => { const day = e.target.value; setSelectedDashboardDate(day); setSelectedAgendaDate(day); setCalendarDate(day); setCalendarView('day') }}/></label></div>
 
         {error && <div className="error-message">{error}<button onClick={() => setError('')}>Fechar</button></div>}
         {notice && (section === 'agenda' || !notice.includes('transferida para hoje')) && <div className="notice" role="status">{notice}<button onClick={() => setNotice('')}>Fechar</button></div>}
+        {section === 'users' && access.admin && <UserManagement/>}
         {section === 'agenda' && <>
           <div className="visit-page-tabs" role="tablist" aria-label="Seções da Minha Agenda">
             <button type="button" role="tab" aria-selected={agendaPageTab === 'agenda'} className={agendaPageTab === 'agenda' ? 'active' : ''} onClick={() => setAgendaPageTab('agenda')}><CalendarDays size={16}/> Agenda</button>
