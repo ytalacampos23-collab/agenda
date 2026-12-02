@@ -237,7 +237,7 @@ export default function App() {
   const [visitDate, setVisitDate] = useState(today())
   const [visitTitle, setVisitTitle] = useState('Visita à Cemig')
   const [participants, setParticipants] = useState('')
-  const [visitCnpj, setVisitCnpj] = useState('')
+  const [visitCnpj, setVisitCnpj] = useState('46.389.810/0001-82')
   const [visitNotes, setVisitNotes] = useState('')
   const [visitFormOpen, setVisitFormOpen] = useState(false)
   const [globalTopicFilterOpen, setGlobalTopicFilterOpen] = useState(false)
@@ -807,7 +807,7 @@ export default function App() {
         queueVisitChange('topic_transfers', transfer)
       })
     }
-    setVisitTitle('Visita à Cemig'); setParticipants(''); setVisitCnpj(''); setVisitNotes('')
+    setVisitTitle('Visita à Cemig'); setParticipants(''); setVisitCnpj(visitCnpj.trim() || '46.389.810/0001-82'); setVisitNotes('')
     setNotice(isOnline ? `Ata registrada e aguardando sincronização. ${carriedTopics.length ? carriedTopics.length + ' assunto(s) transferido(s) automaticamente.' : 'Nenhum assunto elegível para continuidade.'}` : `Ata salva neste dispositivo. ${carriedTopics.length ? carriedTopics.length + ' assunto(s) transferido(s) automaticamente.' : 'Nenhum assunto elegível para continuidade.'} Aguardará sincronização.`)
   }
 
@@ -1543,7 +1543,7 @@ export default function App() {
     const destination: Visit = targetVisit ?? {
       id: crypto.randomUUID(), user_id: ownerId, visit_date: scheduledDate,
       title: 'Ata programada - ' + new Date(scheduledDate + 'T12:00:00').toLocaleDateString('pt-BR'),
-      participants: null, cnpj_wisecoop: null, notes: 'Ata criada automaticamente para receber assunto programado.'
+      participants: null, cnpj_wisecoop: '46.389.810/0001-82', notes: 'Ata criada automaticamente para receber assunto programado.'
     }
     if (visitTopics.some(item => item.visit_id === destination.id && item.origin_topic_id === source.id)) {
       setNotice('Este assunto já está programado para essa ata.')
