@@ -1609,13 +1609,14 @@ export default function App() {
     (statusFilter === 'Todos' || t.status === statusFilter) &&
     (categoryFilter === 'Todas' || t.category === categoryFilter) &&
     (priorityFilter === 'Todas' || t.priority === priorityFilter) &&
-    (assigneeFilter === 'Todas' || (t.assigned_to ?? '') === assigneeFilter) &&
+    (assigneeFilter === 'Todas' || (t.assigned_to ?? '').trim() === assigneeFilter) &&
     (t.title.toLowerCase().includes(search.toLowerCase()) || t.category.toLowerCase().includes(search.toLowerCase()) || (t.description ?? '').toLowerCase().includes(search.toLowerCase()))
   ), [tasks,selectedAgendaDate,statusFilter,categoryFilter,priorityFilter,assigneeFilter,search])
   const overdueTasks = tasks.filter(t => t.status !== 'Concluído' && t.due_date < currentDate)
   const dashboardVisits = dashboardVisitFilter === 'Pendente' || dashboardVisitFilter === 'Em análise' || dashboardVisitFilter === 'Em andamento' || dashboardVisitFilter === 'Próxima semana' || dashboardVisitFilter === 'Acompanhar Chamado' || dashboardVisitFilter === 'Resolvido' ? visits.filter(v => visitTopics.some(t => t.visit_id === v.id && t.status === dashboardVisitFilter)) : visits
   const clearTaskFilters = () => { setStatusFilter('Todos'); setCategoryFilter('Todas'); setPriorityFilter('Todas'); setAssigneeFilter('Todas'); setDateFrom(''); setDateTo(''); setSearch('') }
-  const assignees = [...new Set(tasks.map(task => task.assigned_to?.trim()).filter((name): name is string => Boolean(name)))].sort((a,b) => a.localeCompare(b,'pt-BR'))
+  const assignees = useMemo(() => [...new Set(tasks.filter(task => task.category !== 'Reunião' && task.due_date === selectedAgendaDate).map(task => task.assigned_to?.trim()).filter((name): name is string => Boolean(name)))].sort((a,b) => a.localeCompare(b,'pt-BR')), [tasks, selectedAgendaDate])
+  useEffect(() => { if (assigneeFilter !== 'Todas' && !assignees.includes(assigneeFilter)) setAssigneeFilter('Todas') }, [assignees, assigneeFilter])
   const calendarStart = (() => {
     const d = new Date(calendarDate + 'T12:00:00')
     if (calendarView === 'day') return d
