@@ -14,7 +14,7 @@ Aplicação web em desenvolvimento para agenda profissional e controle de visita
 ## Importante
 Esta é uma **base inicial de desenvolvimento**, não uma aplicação pronta para uso real. A autenticação, persistência, histórico completo, atas, transferência de tópicos, exportação PDF/Excel e testes de segurança ainda precisam ser implementados e validados antes de inserir informações profissionais reais.
 
-Nunca coloque a chave `service_role` no frontend ou no GitHub. O `.env` real não deve ser enviado ao repositório. Use somente variáveis `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` no ambiente de desenvolvimento/hospedagem, depois de configurar as políticas RLS e validar o projeto.
+Nunca coloque a chave `sb_secret_...` ou `service_role` no frontend ou no GitHub. O `.env` real não deve ser enviado ao repositório. Use somente variáveis `VITE_SUPABASE_URL` e `VITE_SUPABASE_PUBLISHABLE_KEY` no ambiente de desenvolvimento/hospedagem, depois de configurar as políticas RLS e validar o projeto.
 
 ## Executar no computador
 1. Instale Node.js LTS.
