@@ -124,7 +124,7 @@ function RichNotesEditor({ editorRef, value, onChange, placeholder }: { editorRe
     if (el && el.innerHTML !== currentValue) el.innerHTML = safeRichHtml(value);
     editorRef.current = el;
   }, [value, editorRef]);
-  return <div ref={localRef} className="rich-notes-editor" contentEditable="true" suppressContentEditableWarning role="textbox" aria-multiline="true" tabIndex={0} data-placeholder={placeholder} onPointerDown={e => { if (document.activeElement !== e.currentTarget) e.currentTarget.focus() }} onInput={e => onChange(e.currentTarget.innerHTML)}/>;
+  return <div ref={localRef} className="rich-notes-editor" contentEditable="true" suppressContentEditableWarning role="textbox" aria-multiline="true" tabIndex={0} data-placeholder={placeholder} onPointerDown={e => { if (document.activeElement !== e.currentTarget) e.currentTarget.focus() }} onPaste={e => { e.preventDefault(); const html = e.clipboardData.getData('text/html'); const plain = e.clipboardData.getData('text/plain'); if (html) document.execCommand('insertHTML', false, safeRichHtml(html)); else document.execCommand('insertText', false, plain); onChange(safeRichHtml(e.currentTarget.innerHTML)); }} onDrop={e => e.preventDefault()} onInput={e => { const clean = safeRichHtml(e.currentTarget.innerHTML); onChange(clean); }}/>;
 }
 const cacheKey = (id: string) => 'wattwise:' + id + ':tasks'
 const queueKey = (id: string) => 'wattwise:' + id + ':queue'
@@ -1509,7 +1509,7 @@ export default function App() {
       '@media print{html,body{width:210mm;} .page{margin:0;}}' +
       '</style></head><body><div id="pages"></div><template id="row-template">' + rowsHtml + '</template>' +
       '<script>(function(){' +
-      'const bg=' + JSON.stringify(letterheadUrl) + ';const intro=' + JSON.stringify(firstPageIntro) + ';const head=' + JSON.stringify(tableHead) + ';' +
+      'const bg=' + JSON.stringify(letterheadUrl).replace(/</g, '\\u003c') + ';const intro=' + JSON.stringify(firstPageIntro).replace(/</g, '\\u003c') + ';const head=' + JSON.stringify(tableHead).replace(/</g, '\\u003c') + ';' +
       'const source=[...document.querySelector("#row-template").content.querySelectorAll("tr")];const host=document.querySelector("#pages");' +
       'function makePage(first){const page=document.createElement("section");page.className="page";' +
       'const image=document.createElement("img");image.className="page-bg";image.src=bg;image.alt="";page.appendChild(image);' +
