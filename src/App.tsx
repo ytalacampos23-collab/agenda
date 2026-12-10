@@ -1430,9 +1430,9 @@ export default function App() {
     if (!visit) return
     const rows = sortTopicsByCategory(visitTopics.filter(topic => topic.visit_id === selectedVisitId))
     const fields = ['Ata','Data da visita','Categoria','Assunto','Descrição','Responsável','Protocolo','Prazo','Status','Observações','ID da ata de origem']
-    const quote = (value: unknown) => '"' + String(value ?? '').replace(/"/g, '""') + '"'
+    const quote = (value: unknown) => { const raw = String(value ?? ''); const safe = /^[\s\u0000-\u001f]*[=+@-]|^[\t\r\n]/.test(raw) ? "'" + raw : raw; return '"' + safe.replace(/"/g, '""') + '"' }
     const data = [fields, ...rows.map(topic => [visit.title, visit.visit_date, topic.category ?? 'Não categorizado', topic.title, topic.description, topic.responsible, topic.protocol, topic.due_date, topic.status, topic.observations, topic.origin_topic_id])].map(row => row.map(quote).join(';')).join('\r\n')
-    const blob = new Blob(['\\uFEFF' + data], { type: 'text/csv;charset=utf-8;' })
+    const blob = new Blob(['\uFEFF' + data], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a'); link.href = url; link.download = 'ata-cemig-' + visit.visit_date + '.csv'; link.click(); URL.revokeObjectURL(url)
     setNotice('Arquivo CSV da ata preparado para exportação.')
