@@ -97,3 +97,28 @@ jobs:
           assert.equal(quote('000123'),'"000123"');
           assert.equal(quote('texto "normal"'),'"texto ""normal"""');
           JS
+      - name: Browser sanitizer regression
+        run: |
+          npm install --no-save --ignore-scripts playwright
+          npx playwright install --with-deps chromium
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import ts from 'typescript';
+          import {chromium} from 'playwright';
+          const ast=ts.createSourceFile('App.tsx',fs.readFileSync('src/App.tsx','utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+          const fn=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='safeRichHtml');
+          assert.ok(fn);
+          const code=ts.transpileModule(fn.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+          const browser=await chromium.launch({headless:true});
+          try {
+            const page=await browser.newPage();
+            const results=await page.evaluate(code=>{
+              const sanitize=new Function(code+'; return safeRichHtml;')();
+              return ['<img src=x onerror=alert(1)>','<svg onload=alert(1)>','<a href="javascript:alert(1)">link</a>','<strong onclick="alert(1)">texto</strong>','<mark>realce</mark>','<iframe src="https://example.com"></iframe>'].map(sanitize);
+            },code);
+            for(const result of results)assert.ok(!/<(?:img|svg|iframe|a)\b|onerror=|onclick=|javascript:/i.test(result),result);
+            assert.equal(results[3],'<strong>texto</strong>');
+            assert.equal(results[4],'<mark>realce</mark>');
+          } finally {await browser.close()}
+          JS
