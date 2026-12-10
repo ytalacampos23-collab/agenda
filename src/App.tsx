@@ -818,8 +818,7 @@ export default function App() {
     if (!allowed('cemig','create')) { setError('Operação não autorizada.'); return }
     if (!userId || !visitTitle.trim()) return
     const visit: Visit = { id: crypto.randomUUID(), user_id: ownerId, visit_date: visitDate, title: visitTitle.trim(), participants: participants.trim() || null, cnpj_wisecoop: visitCnpj.trim() || null, notes: visitNotes.trim() || null }
-    const eligibleStatuses: VisitTopic['status'][] = ['Pendente', 'Em andamento', 'Próxima semana']
-    const sources = visitTopics.filter(topic => eligibleStatuses.includes(topic.status) && (visits.find(item => item.id === topic.visit_id)?.visit_date ?? '') < visit.visit_date && !visitTopics.some(copy => copy.origin_topic_id === topic.id))
+    const sources = visitTopics.filter(topic => topic.status !== 'Resolvido' && (visits.find(item => item.id === topic.visit_id)?.visit_date ?? '') < visit.visit_date && !visitTopics.some(copy => copy.origin_topic_id === topic.id))
     const carriedTopics: VisitTopic[] = sources.filter(topic => !visitTopics.some(copy => copy.visit_id === visit.id && copy.origin_topic_id === topic.id)).map(topic => ({
       ...topic, id: crypto.randomUUID(), visit_id: visit.id, user_id: ownerId, origin_topic_id: topic.id,
       observations: '<p><strong>Continuidade automática da ata de ' + (visits.find(item => item.id === topic.visit_id)?.visit_date ?? '') + '</strong></p>' + safeRichHtml(topic.observations)
