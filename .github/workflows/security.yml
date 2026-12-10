@@ -78,3 +78,22 @@ jobs:
           assert.equal(await request('/agenda/b.js'),true);
           assert.equal(cached,1);
           JS
+      - name: CSV formula injection regression
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          import ts from 'typescript';
+          import vm from 'node:vm';
+          const source=fs.readFileSync('src/App.tsx','utf8');
+          const ast=ts.createSourceFile('App.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+          let initializer;
+          function visit(n){if(ts.isVariableDeclaration(n)&&n.name.getText(ast)==='quote')initializer=n.initializer;ts.forEachChild(n,visit)}
+          visit(ast);
+          assert.ok(initializer);
+          const js=ts.transpileModule('const quote='+initializer.getText(ast)+'; quote;', {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+          const quote=vm.runInNewContext(js);
+          for(const input of ['=1+1','+1','-1','@SUM(1)','  =1','\t=1'])assert.ok(quote(input).startsWith('"\x27'));
+          assert.equal(quote('000123'),'"000123"');
+          assert.equal(quote('texto "normal"'),'"texto ""normal"""');
+          JS
