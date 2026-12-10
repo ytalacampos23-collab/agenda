@@ -184,7 +184,7 @@ export default function App() {
     if(!authVerified||!userId){setIdleLocked(false);setUnlockPassword('');return}
     if(idleLocked)return
     let last=Date.now()
-    const check=()=>{if(Date.now()-last>=15*60*1000){setIdleLocked(true);setUnlockPassword('');setUnlockError('');return true}return false}
+    const check=()=>{if(Date.now()-last>=20*60*1000){setIdleLocked(true);setUnlockPassword('');setUnlockError('');return true}return false}
     const activity=()=>{if(!check())last=Date.now()}
     const events=['pointerdown','keydown','scroll','touchstart']
     events.forEach(event=>window.addEventListener(event,activity,{passive:true}))
@@ -1688,7 +1688,7 @@ export default function App() {
     <small className="auth-foot"><ShieldCheck size={14}/> Seus registros são separados por conta.</small>
   </form></div>
 
-  if (idleLocked) return <div className="auth-screen"><form className="auth-card" onSubmit={unlockSession}><ShieldCheck/><h1>Sessão bloqueada</h1><p>Por segurança, confirme sua senha após 15 minutos de inatividade. Alterações pendentes são preservadas.</p>{unlockError&&<div className="error-message">{unlockError}</div>}<label>Senha<input type="password" autoComplete="current-password" required value={unlockPassword} onChange={e=>setUnlockPassword(e.target.value)}/></label><button className="primary-button" disabled={unlockBusy}>{unlockBusy?'Validando...':'Desbloquear'}</button><button type="button" onClick={signOut}>Sair</button></form></div>
+  if (idleLocked) return <div className="auth-screen"><form className="auth-card" onSubmit={unlockSession}><ShieldCheck/><h1>Sessão bloqueada</h1><p>Por segurança, confirme sua senha após 20 minutos de inatividade. Alterações pendentes são preservadas.</p>{unlockError&&<div className="error-message">{unlockError}</div>}<label>Senha<input type="password" autoComplete="current-password" required value={unlockPassword} onChange={e=>setUnlockPassword(e.target.value)}/></label><button className="primary-button" disabled={unlockBusy}>{unlockBusy?'Validando...':'Desbloquear'}</button><button type="button" onClick={signOut}>Sair</button></form></div>
   if (!access || access.id!==userId) return <div className="auth-screen"><div className="auth-card">Validando permissões... <button onClick={signOut}>Sair</button></div></div>
   if (!allowed(sectionPage[section])) return <div className="auth-screen"><div className="auth-card">Nenhuma página autorizada. <button onClick={signOut}>Sair</button></div></div>
   return <div className="app-shell">
