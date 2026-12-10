@@ -20,7 +20,61 @@ jobs:
       - name: Resolve dependencies without executing package scripts
         run: npm install --package-lock-only --ignore-scripts
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --omit=dev --audit-level=moderate
       - name: Audit development dependencies
         if: always()
-        run: npm audit --audit-level=high
+        run: npm audit --audit-level=moderate
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts
+      - run: npm run build
+      - name: Excel and cache security regression
+        run: |
+          node --input-type=module <<'JS'
+          import ExcelJS from 'exceljs';
+          import assert from 'node:assert/strict';
+          import fs from 'node:fs';
+          import vm from 'node:vm';
+          const book=new ExcelJS.Workbook();
+          const sheet=book.addWorksheet('Auditoria');
+          sheet.addRow(['Instalação','Unidade Consumidora','Valor']);
+          sheet.addRow(['000123','000456',100]);
+          sheet.getCell('C3').value={formula:'C2*2',result:200};
+          sheet.getCell('A2').fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFFF00'}};
+          sheet.getColumn(1).width=25;
+          const restored=new ExcelJS.Workbook();
+          await restored.xlsx.load(await book.xlsx.writeBuffer());
+          const result=restored.getWorksheet('Auditoria');
+          assert.equal(result.getCell('A2').value,'000123');
+          assert.equal(result.getCell('B2').value,'000456');
+          assert.equal(result.getCell('C3').value.formula,'C2*2');
+          assert.equal(result.getCell('A2').fill.fgColor.argb,'FFFFFF00');
+          assert.equal(result.getColumn(1).width,25);
+          const handlers={};
+          let cached=0;
+          const response={ok:true,headers:new Headers(),clone(){return this}};
+          vm.runInNewContext(fs.readFileSync('public/sw.js','utf8'),{URL,self:{location:{origin:'https://example.test'},addEventListener:(n,f)=>handlers[n]=f},fetch:async()=>response,caches:{open:async()=>({put:async()=>{cached++}})}});
+          async function request(path,opts={}){
+            let promise;
+            handlers.fetch({request:{url:new URL(path,'https://example.test').href,method:'GET',headers:new Headers(),mode:'cors',destination:'script',...opts},respondWith:p=>promise=p});
+            if(promise)await promise;
+            return Boolean(promise);
+          }
+          assert.equal(await request('/outside.js'),false);
+          assert.equal(await request('/agenda/api',{headers:new Headers({Authorization:'Bearer synthetic'})}),false);
+          assert.equal(await request('/agenda/a.js?token=synthetic'),false);
+          assert.equal(await request('/agenda/a.js',{method:'POST'}),false);
+          assert.equal(await request('/agenda/api',{destination:''}),false);
+          assert.equal(await request('/agenda/a.js'),true);
+          assert.equal(cached,1);
+          response.headers.set('Cache-Control','private, no-store');
+          assert.equal(await request('/agenda/b.js'),true);
+          assert.equal(cached,1);
+          JS
