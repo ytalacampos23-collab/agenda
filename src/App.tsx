@@ -121,7 +121,7 @@ function RichNotesEditor({ editorRef, value, onChange, placeholder }: { editorRe
     const currentValue = String(value ?? '');
     // Não reescreve o HTML produzido pela própria digitação: isso preserva o cursor
     // e impede que o Enter faça o texto voltar para o início do campo.
-    if (el && el.innerHTML !== currentValue) el.innerHTML = safeRichHtml(value);
+    if (el && safeRichHtml(el.innerHTML) !== currentValue && el.innerHTML !== currentValue) el.innerHTML = safeRichHtml(value);
     editorRef.current = el;
   }, [value, editorRef]);
   return <div ref={localRef} className="rich-notes-editor" contentEditable="true" suppressContentEditableWarning role="textbox" aria-multiline="true" tabIndex={0} data-placeholder={placeholder} onPointerDown={e => { if (document.activeElement !== e.currentTarget) e.currentTarget.focus() }} onPaste={e => { e.preventDefault(); const html = e.clipboardData.getData('text/html'); const plain = e.clipboardData.getData('text/plain'); if (html) document.execCommand('insertHTML', false, safeRichHtml(html)); else document.execCommand('insertText', false, plain); onChange(safeRichHtml(e.currentTarget.innerHTML)); }} onDrop={e => e.preventDefault()} onInput={e => { const clean = safeRichHtml(e.currentTarget.innerHTML); onChange(clean); }}/>;
@@ -176,6 +176,34 @@ export default function App() {
   const [syncing, setSyncing] = useState(false)
   const [syncFailed, setSyncFailed] = useState(false)
   const [pendingCount, setPendingCount] = useState(0)
+  const [idleLocked,setIdleLocked]=useState(false)
+  const [unlockPassword,setUnlockPassword]=useState('')
+  const [unlockBusy,setUnlockBusy]=useState(false)
+  const [unlockError,setUnlockError]=useState('')
+  useEffect(()=>{
+    if(!authVerified||!userId){setIdleLocked(false);setUnlockPassword('');return}
+    if(idleLocked)return
+    let last=Date.now()
+    const check=()=>{if(Date.now()-last>=15*60*1000){setIdleLocked(true);setUnlockPassword('');setUnlockError('');return true}return false}
+    const activity=()=>{if(!check())last=Date.now()}
+    const events=['pointerdown','keydown','scroll','touchstart']
+    events.forEach(event=>window.addEventListener(event,activity,{passive:true}))
+    document.addEventListener('visibilitychange',check)
+    const timer=window.setInterval(check,1000)
+    return()=>{events.forEach(event=>window.removeEventListener(event,activity));document.removeEventListener('visibilitychange',check);window.clearInterval(timer)}
+  },[authVerified,userId,idleLocked])
+  async function unlockSession(event:FormEvent){
+    event.preventDefault()
+    if(!supabase||unlockBusy)return
+    setUnlockBusy(true);setUnlockError('')
+    try{
+      const result=await supabase.auth.signInWithPassword({email:userEmail,password:unlockPassword})
+      if(result.error||result.data.user?.id!==userId)throw new Error('Não foi possível confirmar sua identidade.')
+      setIdleLocked(false)
+    }catch{setUnlockError('Não foi possível desbloquear. Confira sua senha e conexão.')}
+    finally{setUnlockPassword('');setUnlockBusy(false)}
+  }
+
   const [syncVersion, setSyncVersion] = useState(0)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -708,7 +736,7 @@ export default function App() {
       setUserId(verified.user.id)
       setAuthVerified(true)
     } catch (e) { setError(e instanceof Error ? e.message : 'Não foi possível concluir o acesso.') }
-    finally { setAuthBusy(false) }
+    finally { setPassword(''); setAuthBusy(false) }
   }
 
   async function addTask(event: FormEvent) {
@@ -1660,6 +1688,7 @@ export default function App() {
     <small className="auth-foot"><ShieldCheck size={14}/> Seus registros são separados por conta.</small>
   </form></div>
 
+  if (idleLocked) return <div className="auth-screen"><form className="auth-card" onSubmit={unlockSession}><ShieldCheck/><h1>Sessão bloqueada</h1><p>Por segurança, confirme sua senha após 15 minutos de inatividade. Alterações pendentes são preservadas.</p>{unlockError&&<div className="error-message">{unlockError}</div>}<label>Senha<input type="password" autoComplete="current-password" required value={unlockPassword} onChange={e=>setUnlockPassword(e.target.value)}/></label><button className="primary-button" disabled={unlockBusy}>{unlockBusy?'Validando...':'Desbloquear'}</button><button type="button" onClick={signOut}>Sair</button></form></div>
   if (!access || access.id!==userId) return <div className="auth-screen"><div className="auth-card">Validando permissões... <button onClick={signOut}>Sair</button></div></div>
   if (!allowed(sectionPage[section])) return <div className="auth-screen"><div className="auth-card">Nenhuma página autorizada. <button onClick={signOut}>Sair</button></div></div>
   return <div className="app-shell">
