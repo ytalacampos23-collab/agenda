@@ -25,9 +25,11 @@ jobs:
       - name: Configurar Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 20
+          node-version: 22
       - name: Instalar dependências
-        run: npm install
+        run: npm install --ignore-scripts
+      - name: Bloquear dependências vulneráveis
+        run: npm audit --audit-level=high
       - name: Gerar versão de publicação
         run: npm run build
         env:
