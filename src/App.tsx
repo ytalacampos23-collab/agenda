@@ -177,7 +177,7 @@ export default function App() {
   const [access,setAccess]=useState<{id:string;admin:boolean;permissions:Record<string,Record<string,boolean>>}|null>(null)
   const allowed=(page:string,op='read')=>!!access&&access.id===userId&&(access.admin||access.permissions[page]?.[op]===true)
   const ownerId='42e0d67e-081c-4663-a423-31286c8f17fb'
-  useEffect(()=>{setAccess(null);workspaceMemory.clear();if(!userId||!authVerified||!isOnline||!supabase)return;let live=true;const check=async()=>{try{const a=await supabase!.rpc('is_platform_admin');if(a.error)throw a.error;if(a.data===true){if(live)setAccess({id:userId,admin:true,permissions:{}});return}const p=await supabase!.from('platform_users').select('active,permissions').eq('user_id',userId).maybeSingle();if(p.error||!p.data?.active)throw new Error('Acesso bloqueado');if(live)setAccess(previous=>{const next={id:userId,admin:false,permissions:p.data?.permissions??{}};if(previous&&JSON.stringify(previous.permissions)!==JSON.stringify(next.permissions)){workspaceMemory.clear();window.location.reload()}return next})}catch{if(live){setAccess(null);setTasks([]);setVisits([]);setVisitTopics([]);setLibraryItems([]);setAgendaNotes([]); setNoteFolders([]); setFolderReady(false); setActiveFolder(null);setGeneralLibraryItems([]);setHistoryEvents([]);Object.keys(sessionStorage).filter(k=>k.startsWith('wattwise:'+userId+':')).forEach(k=>sessionStorage.removeItem(k));void supabase!.auth.signOut({scope:'local'})}}};void check();const timer=window.setInterval(()=>void check(),15000);return()=>{live=false;clearInterval(timer)}},[userId,authVerified,isOnline])
+  useEffect(()=>{setAccess(null);workspaceMemory.clear();if(!userId||!authVerified||!isOnline||!supabase)return;let live=true;const check=async()=>{try{const a=await supabase!.rpc('is_platform_admin');if(a.error)throw a.error;if(a.data===true){if(live)setAccess({id:userId,admin:true,permissions:{}});return}const p=await supabase!.from('platform_users').select('active,permissions').eq('user_id',userId).maybeSingle();if(p.error||!p.data?.active)throw new Error('Acesso bloqueado');if(live)setAccess(previous=>{const next={id:userId,admin:false,permissions:p.data?.permissions??{}};if(previous&&JSON.stringify(previous.permissions)!==JSON.stringify(next.permissions)){workspaceMemory.clear();window.location.reload()}return next})}catch{if(live){setAccess(null);setTasks([]);setVisits([]);setVisitTopics([]);setLibraryItems([]);setAgendaNotes([]); setNoteFolders([]); setFolderReady(false); setActiveFolder(null); setFolderDraft(null);setGeneralLibraryItems([]);setHistoryEvents([]);Object.keys(sessionStorage).filter(k=>k.startsWith('wattwise:'+userId+':')).forEach(k=>sessionStorage.removeItem(k));void supabase!.auth.signOut({scope:'local'})}}};void check();const timer=window.setInterval(()=>void check(),15000);return()=>{live=false;clearInterval(timer)}},[userId,authVerified,isOnline])
   const sectionPage={agenda:'agenda',visitas:'cemig',biblioteca:'library',ouvidoria:'audit',historico:'admin',users:'admin'}
   useEffect(()=>{if(!access||access.id!==userId||access.admin)return;const keys=['agenda','visitas','biblioteca','ouvidoria'] as const;if(!allowed(sectionPage[section])){const first=keys.find(k=>allowed(sectionPage[k]));if(first)setSection(first)}},[access,section,userId])
   const [syncing, setSyncing] = useState(false)
@@ -250,6 +250,8 @@ export default function App() {
   const [expandedGeneralMessageId, setExpandedGeneralMessageId] = useState<string | null>(null)
   const [expandedGeneralDocumentId, setExpandedGeneralDocumentId] = useState<string | null>(null)
   const [expandedMeetingId, setExpandedMeetingId] = useState<string | null>(null)
+  const [folderDraft,setFolderDraft] = useState<{id?:string;name:string}|null>(null)
+  const [folderBusy,setFolderBusy] = useState(false)
   const [noteFolders,setNoteFolders] = useState<NoteFolder[]>([])
   const [folderReady,setFolderReady] = useState(false)
   const [activeFolder,setActiveFolder] = useState<string | null>(null)
@@ -621,14 +623,21 @@ export default function App() {
       if (result.error) { setError('Mova as anotações e subpastas antes de excluir a pasta.'); return }
       setNoteFolders(current=>current.filter(f=>f.id!==folder.id)); return
     }
-    const name = window.prompt('Nome da pasta',folder?.name ?? '')?.trim()
-    if (!name || name.length > 100) return
-    const color = window.prompt('Cor da pasta (hexadecimal)',folder?.color ?? '#D4A34F')
-    if (!color || !/^#[0-9a-f]{6}$/i.test(color)) { setError('Informe uma cor hexadecimal válida.'); return }
-    const payload = {name,color}
-    const result = await (folder ? supabase.from('agenda_note_folders').update(payload).eq('id',folder.id) : supabase.from('agenda_note_folders').insert({...payload,user_id:ownerId,parent_id:activeFolder})).select('id,name,color,parent_id').single()
-    if (result.error) {setError(result.error.message);return}
-    setNoteFolders(current=>[...current.filter(f=>f.id!==result.data.id),result.data as NoteFolder])
+    setFolderDraft({id:folder?.id,name:folder?.name ?? ''})
+  }
+  async function saveFolder(event: FormEvent) {
+    event.preventDefault()
+    if (!supabase || !folderDraft || folderBusy || !folderReady || !allowed('agenda',folderDraft.id?'update':'create')) return
+    const name=folderDraft.name.trim()
+    if (!name || name.length>100) return
+    setFolderBusy(true)
+    try {
+      const result=await (folderDraft.id ? supabase.from('agenda_note_folders').update({name}).eq('id',folderDraft.id) : supabase.from('agenda_note_folders').insert({name,user_id:ownerId,parent_id:activeFolder})).select('id,name,color,parent_id').single()
+      if(result.error) throw result.error
+      setNoteFolders(current=>[...current.filter(f=>f.id!==result.data.id),result.data as NoteFolder])
+      setFolderDraft(null)
+    } catch(e) {setError('Não foi possível salvar a pasta: '+((e as {message?:string}).message ?? 'erro inesperado'))}
+    finally {setFolderBusy(false)}
   }
   function resetAgendaNoteForm() { setNoteFolder(activeFolder); setEditingAgendaNoteId(null); setAgendaNoteTitle(''); setAgendaNoteContent(''); setAgendaNoteFormOpen(false) }
   function editAgendaNote(note: AgendaNote) { setNoteFolder(note.folder_id ?? null); setEditingAgendaNoteId(note.id); setAgendaNoteTitle(note.title); setAgendaNoteContent(note.content); setAgendaNoteFormOpen(true) }
@@ -1819,7 +1828,8 @@ export default function App() {
               <label className="library-search"><Search size={17}/><input aria-label="Pesquisar anotações" value={agendaNoteSearch} onChange={e => setAgendaNoteSearch(e.target.value)} placeholder="Buscar anotação pelo título ou conteúdo..."/>{agendaNoteSearch && <button type="button" onClick={() => setAgendaNoteSearch('')} aria-label="Limpar pesquisa"><X size={15}/></button>}</label>
               <button type="button" className="primary-button library-new-button" onClick={() => { if (agendaNoteFormOpen && !editingAgendaNoteId) resetAgendaNoteForm(); else { resetAgendaNoteForm(); setAgendaNoteFormOpen(true) } }}><Plus size={16}/>{agendaNoteFormOpen && !editingAgendaNoteId ? 'Fechar cadastro' : 'Nova anotação'}</button>
             </div>
-            {folderReady ? <div className="library-items"><div className="library-toolbar"><button type="button" className="secondary-button" onClick={()=>{setActiveFolder(noteFolders.find(f=>f.id===activeFolder)?.parent_id ?? null);setAgendaNoteFormOpen(false)}}>Voltar</button><strong>{noteFolders.find(f=>f.id===activeFolder)?.name ?? 'Pastas principais'}</strong><button type="button" className="secondary-button" onClick={()=>void changeFolder('create')}>+ Nova pasta</button></div>{noteFolders.filter(f=>f.parent_id===activeFolder).map(f=><div className="library-item" key={f.id}><div className="library-item-heading"><button type="button" className="library-message-toggle" onClick={()=>{setActiveFolder(f.id);setAgendaNoteFormOpen(false)}}><span style={{color:f.color}}>■</span> {f.name}</button><div className="library-item-actions"><button type="button" className="icon-button" title="Editar pasta" onClick={()=>void changeFolder('edit',f)}><Pencil size={15}/></button><button type="button" className="icon-button danger-icon" title="Excluir pasta" onClick={()=>void changeFolder('delete',f)}><Trash2 size={15}/></button></div></div></div>)}</div> : <small>Pastas aguardando configuração do banco de dados.</small>}
+            {folderReady ? <div className="library-items"><div className="library-toolbar"><button type="button" className="secondary-button" onClick={()=>{setActiveFolder(noteFolders.find(f=>f.id===activeFolder)?.parent_id ?? null);setAgendaNoteFormOpen(false);setFolderDraft(null)}}>Voltar</button><strong>{noteFolders.find(f=>f.id===activeFolder)?.name ?? 'Pastas principais'}</strong><button type="button" className="secondary-button" onClick={()=>void changeFolder('create')}>+ Nova pasta</button></div>{noteFolders.filter(f=>f.parent_id===activeFolder).map(f=><div className="library-item" key={f.id}><div className="library-item-heading"><button type="button" className="library-message-toggle" onClick={()=>{setActiveFolder(f.id);setAgendaNoteFormOpen(false);setFolderDraft(null)}}>{f.name}</button><div className="library-item-actions"><button type="button" className="icon-button" title="Editar pasta" onClick={()=>void changeFolder('edit',f)}><Pencil size={15}/></button><button type="button" className="icon-button danger-icon" title="Excluir pasta" onClick={()=>void changeFolder('delete',f)}><Trash2 size={15}/></button></div></div></div>)}</div> : <small>Pastas aguardando configuração do banco de dados.</small>}
+            {folderDraft && <form className="library-editor" onSubmit={saveFolder}><div className="library-editor-title"><h3>{folderDraft.id?'Renomear pasta':'Nova pasta'}</h3><button type="button" className="icon-button" onClick={()=>setFolderDraft(null)} aria-label="Fechar"><X size={17}/></button></div><label>Nome da pasta<input autoFocus required maxLength={100} value={folderDraft.name} onChange={e=>setFolderDraft({...folderDraft,name:e.target.value})} placeholder="Ex.: Gerador"/></label><div className="library-editor-actions"><button type="submit" className="primary-button" disabled={folderBusy||!folderDraft.name.trim()}>{folderBusy?'Salvando...':'Salvar pasta'}</button><button type="button" className="secondary-button" onClick={()=>setFolderDraft(null)}>Cancelar</button></div></form>}
             {agendaNoteFormOpen && <form className="library-editor" onSubmit={saveAgendaNote}>
               <div className="library-editor-title"><div><span>{editingAgendaNoteId ? 'EDIÇÃO' : 'NOVO REGISTRO'}</span><h3>{editingAgendaNoteId ? 'Editar anotação' : 'Cadastrar anotação'}</h3></div><button type="button" className="icon-button" onClick={resetAgendaNoteForm} aria-label="Fechar formulário"><X size={17}/></button></div>
               {folderReady && <label>Pasta<select value={noteFolder ?? ""} onChange={e=>setNoteFolder(e.target.value || null)}><option value="">Sem pasta</option>{noteFolders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>}
