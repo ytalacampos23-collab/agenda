@@ -715,21 +715,13 @@ export default function App() {
     if (!allowed('cemig','delete')) { setError('Operação não autorizada.'); return }
     const topic = visitTopics.find(item => item.id === id)
     if (!topic || !userId) return
-    if (!window.confirm('Excluir este assunto? As cópias de continuidade em outras atas também serão excluídas. Esta ação não poderá ser desfeita.')) return
-    const ids = collectTopicDescendants([id])
-    const depth = (item: VisitTopic): number => {
-      let value = 0, parent = item.origin_topic_id
-      while (parent && ids.has(parent)) {
-        value++
-        parent = visitTopics.find(candidate => candidate.id === parent)?.origin_topic_id
-      }
-      return value
-    }
-    const affected = visitTopics.filter(item => ids.has(item.id)).sort((a,b) => depth(b) - depth(a))
-    for (const item of affected) queueVisitDelete('visit_topics', item.id, item)
-    const next = visitTopics.filter(item => !ids.has(item.id))
+    if (!window.confirm('Deseja excluir este assunto apenas desta ata? Os registros das atas anteriores serão preservados.')) return
+    const children = visitTopics.filter(item => item.origin_topic_id === id)
+    if (children.length) { setError('Este assunto possui continuidades em atas posteriores. Exclua a continuidade mais recente primeiro.'); return }
+    queueVisitDelete('visit_topics', topic.id, topic)
+    const next = visitTopics.filter(item => item.id !== id)
     setVisitTopics(next); saveTopicsCache(userId, next)
-    setNotice(isOnline ? 'Assunto excluído. Sincronização iniciada.' : 'Assunto excluído deste dispositivo e aguardando sincronização.')
+    setNotice(isOnline ? 'Assunto excluído apenas desta ata. Sincronização iniciada.' : 'Assunto excluído desta ata e aguardando sincronização.')
   }
 
   function queueChange(task: Task, deleted_at: string | null = null) {
