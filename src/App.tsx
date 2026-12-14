@@ -1647,7 +1647,7 @@ export default function App() {
     const changes: VisitTopic[] = [updated]
     const removals: VisitTopic[] = []
     let transfer: TopicTransfer | null = null
-    if (original && original.status!==updated.status && date && latest && latest.visit_date>date) {
+    if (original && original.status!==updated.status && (updated.status==='Resolvido' || updated.status==='Pendente') && date && latest && latest.visit_date>date) {
       const ids = collectTopicDescendants([updated.id])
       const descendants = visitTopics.filter(t=>t.id!==updated.id && ids.has(t.id))
       const current = descendants.filter(t=>t.visit_id===latest.id)
