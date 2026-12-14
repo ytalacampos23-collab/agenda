@@ -1639,13 +1639,48 @@ export default function App() {
     setNotice('Assunto programado para ' + new Date(scheduledDate + 'T12:00:00').toLocaleDateString('pt-BR') + '. A ata de destino foi criada ou reutilizada.')
   }
 
+  function synchronizeTopicStatus(updated: VisitTopic): boolean {
+    const original = visitTopics.find(t=>t.id===updated.id)
+    const date = visits.find(v=>v.id===updated.visit_id)?.visit_date
+    const latest = [...visits].sort((a,b)=>b.visit_date.localeCompare(a.visit_date))[0]
+    let next = visitTopics.map(t=>t.id===updated.id?updated:t)
+    const changes: VisitTopic[] = [updated]
+    const removals: VisitTopic[] = []
+    let transfer: TopicTransfer | null = null
+    if (original && original.status!==updated.status && date && latest && latest.visit_date>date) {
+      const ids = collectTopicDescendants([updated.id])
+      const descendants = visitTopics.filter(t=>t.id!==updated.id && ids.has(t.id))
+      const current = descendants.filter(t=>t.visit_id===latest.id)
+      if (updated.status==='Resolvido') {
+        if (current.length && !allowed('cemig','delete')) {setError('Permissão de exclusão necessária para retirar a continuidade.');return false}
+        for(const t of descendants) {
+          if(t.visit_id===latest.id && !descendants.some(child=>child.origin_topic_id===t.id)) removals.push(t)
+          else changes.push({...t,status:updated.status})
+        }
+      } else {
+        for(const t of descendants) changes.push({...t,status:updated.status})
+        if(!current.length) {
+          if(!allowed('cemig','create')) {setError('Permissão de criação necessária para incluir a continuidade.');return false}
+          const source=[updated,...descendants].sort((a,b)=>(visits.find(v=>v.id===b.visit_id)?.visit_date??'').localeCompare(visits.find(v=>v.id===a.visit_id)?.visit_date??''))[0]
+          const copy: VisitTopic={...source,id:crypto.randomUUID(),visit_id:latest.id,user_id:ownerId,origin_topic_id:source.id,status:updated.status}
+          changes.push(copy)
+          transfer={id:crypto.randomUUID(),topic_id:source.id,from_visit_id:source.visit_id,to_visit_id:latest.id,user_id:ownerId}
+        }
+      }
+    }
+    for(const t of changes) {next=[...next.filter(x=>x.id!==t.id),t];queueVisitChange('visit_topics',t)}
+    for(const t of removals) {next=next.filter(x=>x.id!==t.id);queueVisitDelete('visit_topics',t.id,t)}
+    if(transfer) queueVisitChange('topic_transfers',transfer)
+    setVisitTopics(next);saveTopicsCache(userId,next)
+    return true
+  }
+
   function changeTopicStatus(id: string, status: VisitTopic['status']) {
     if (!allowed('cemig','update')) { setError('Operação não autorizada.'); return }
     const topic = visitTopics.find(item => item.id === id)
     if (!topic) return
     const updated = { ...topic, status }
-    const next = visitTopics.map(item => item.id === id ? updated : item)
-    setVisitTopics(next); saveTopicsCache(userId, next); queueVisitChange('visit_topics', updated)
+    if (!synchronizeTopicStatus(updated)) return
     setNotice(isOnline ? 'Status do assunto atualizado.' : 'Status atualizado off-line e aguardando sincronização.')
   }
 
@@ -1654,8 +1689,7 @@ export default function App() {
     if (!allowed('cemig','update')) { setError('Operação não autorizada.'); return }
     if (!editingTopic || !userId || !editingTopic.title.trim()) return
     const updated: VisitTopic = { ...editingTopic, title: editingTopic.title.trim(), description: editingTopic.description?.trim() || null, responsible: editingTopic.responsible?.trim() || null, protocol: editingTopic.protocol?.trim() || null, due_date: editingTopic.due_date || null, observations: editingTopic.observations?.trim() || null }
-    const next = visitTopics.map(item => item.id === updated.id ? updated : item)
-    setVisitTopics(next); saveTopicsCache(userId, next); queueVisitChange('visit_topics', updated)
+    if (!synchronizeTopicStatus(updated)) return
     setEditingTopic(null)
     setNotice(isOnline ? 'Assunto atualizado e enviado para sincronização.' : 'Assunto atualizado off-line e aguardando sincronização.')
   }
