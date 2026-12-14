@@ -18,7 +18,8 @@ type PendingChange = { id: string; task: Task; deleted_at: string | null }
 type Visit = { id: string; user_id: string; visit_date: string; title: string; participants: string | null; cnpj_wisecoop: string | null; notes: string | null; created_at?: string }
 type VisitTopic = { id: string; visit_id: string; user_id: string; category?: string; title: string; description: string | null; responsible: string | null; protocol: string | null; due_date: string | null; status: 'Pendente' | 'Em análise' | 'Em andamento' | 'Próxima semana' | 'Acompanhar Chamado' | 'Resolvido' | 'Não se aplica'; observations: string | null; origin_topic_id?: string | null }
 type LibraryItem = { id: string; user_id: string; kind: 'message' | 'documents' | 'ombudsman'; title: string; content: string; created_at?: string; updated_at?: string }
-type AgendaNote = { id: string; user_id: string; title: string; content: string; created_at?: string; updated_at?: string }
+type NoteFolder = { id: string; name: string; color: string; parent_id: string | null }
+type AgendaNote = { folder_id?: string | null; id: string; user_id: string; title: string; content: string; created_at?: string; updated_at?: string }
 type TopicTransfer = { id: string; topic_id: string; from_visit_id: string; to_visit_id: string; user_id: string }; type PendingVisitChange = { table: 'visits' | 'visit_topics' | 'topic_transfers'; id: string; record: Visit | VisitTopic | TopicTransfer; action?: 'upsert' | 'delete' }
 function safeRichHtml(value: string | null | undefined) {
   let raw = String(value ?? '');
@@ -176,7 +177,7 @@ export default function App() {
   const [access,setAccess]=useState<{id:string;admin:boolean;permissions:Record<string,Record<string,boolean>>}|null>(null)
   const allowed=(page:string,op='read')=>!!access&&access.id===userId&&(access.admin||access.permissions[page]?.[op]===true)
   const ownerId='42e0d67e-081c-4663-a423-31286c8f17fb'
-  useEffect(()=>{setAccess(null);workspaceMemory.clear();if(!userId||!authVerified||!isOnline||!supabase)return;let live=true;const check=async()=>{try{const a=await supabase!.rpc('is_platform_admin');if(a.error)throw a.error;if(a.data===true){if(live)setAccess({id:userId,admin:true,permissions:{}});return}const p=await supabase!.from('platform_users').select('active,permissions').eq('user_id',userId).maybeSingle();if(p.error||!p.data?.active)throw new Error('Acesso bloqueado');if(live)setAccess(previous=>{const next={id:userId,admin:false,permissions:p.data?.permissions??{}};if(previous&&JSON.stringify(previous.permissions)!==JSON.stringify(next.permissions)){workspaceMemory.clear();window.location.reload()}return next})}catch{if(live){setAccess(null);setTasks([]);setVisits([]);setVisitTopics([]);setLibraryItems([]);setAgendaNotes([]);setGeneralLibraryItems([]);setHistoryEvents([]);Object.keys(sessionStorage).filter(k=>k.startsWith('wattwise:'+userId+':')).forEach(k=>sessionStorage.removeItem(k));void supabase!.auth.signOut({scope:'local'})}}};void check();const timer=window.setInterval(()=>void check(),15000);return()=>{live=false;clearInterval(timer)}},[userId,authVerified,isOnline])
+  useEffect(()=>{setAccess(null);workspaceMemory.clear();if(!userId||!authVerified||!isOnline||!supabase)return;let live=true;const check=async()=>{try{const a=await supabase!.rpc('is_platform_admin');if(a.error)throw a.error;if(a.data===true){if(live)setAccess({id:userId,admin:true,permissions:{}});return}const p=await supabase!.from('platform_users').select('active,permissions').eq('user_id',userId).maybeSingle();if(p.error||!p.data?.active)throw new Error('Acesso bloqueado');if(live)setAccess(previous=>{const next={id:userId,admin:false,permissions:p.data?.permissions??{}};if(previous&&JSON.stringify(previous.permissions)!==JSON.stringify(next.permissions)){workspaceMemory.clear();window.location.reload()}return next})}catch{if(live){setAccess(null);setTasks([]);setVisits([]);setVisitTopics([]);setLibraryItems([]);setAgendaNotes([]); setNoteFolders([]); setFolderReady(false); setActiveFolder(null);setGeneralLibraryItems([]);setHistoryEvents([]);Object.keys(sessionStorage).filter(k=>k.startsWith('wattwise:'+userId+':')).forEach(k=>sessionStorage.removeItem(k));void supabase!.auth.signOut({scope:'local'})}}};void check();const timer=window.setInterval(()=>void check(),15000);return()=>{live=false;clearInterval(timer)}},[userId,authVerified,isOnline])
   const sectionPage={agenda:'agenda',visitas:'cemig',biblioteca:'library',ouvidoria:'audit',historico:'admin',users:'admin'}
   useEffect(()=>{if(!access||access.id!==userId||access.admin)return;const keys=['agenda','visitas','biblioteca','ouvidoria'] as const;if(!allowed(sectionPage[section])){const first=keys.find(k=>allowed(sectionPage[k]));if(first)setSection(first)}},[access,section,userId])
   const [syncing, setSyncing] = useState(false)
@@ -249,6 +250,10 @@ export default function App() {
   const [expandedGeneralMessageId, setExpandedGeneralMessageId] = useState<string | null>(null)
   const [expandedGeneralDocumentId, setExpandedGeneralDocumentId] = useState<string | null>(null)
   const [expandedMeetingId, setExpandedMeetingId] = useState<string | null>(null)
+  const [noteFolders,setNoteFolders] = useState<NoteFolder[]>([])
+  const [folderReady,setFolderReady] = useState(false)
+  const [activeFolder,setActiveFolder] = useState<string | null>(null)
+  const [noteFolder,setNoteFolder] = useState<string | null>(null)
   const [agendaNotes, setAgendaNotes] = useState<AgendaNote[]>([])
   const [agendaNoteTitle, setAgendaNoteTitle] = useState('')
   const [agendaNoteContent, setAgendaNoteContent] = useState('')
@@ -426,7 +431,7 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_OUT') { workspaceMemory.clear();
         setAuthVerified(false); setUserEmail(''); setUserId('')
-        setTasks([]); setVisits([]); setVisitTopics([]); setLibraryItems([]); setGeneralLibraryItems([]); setAgendaNotes([]); setHistoryEvents([]); setPendingCount(0); setSelectedVisitId('')
+        setTasks([]); setVisits([]); setVisitTopics([]); setLibraryItems([]); setGeneralLibraryItems([]); setAgendaNotes([]); setNoteFolders([]); setFolderReady(false); setActiveFolder(null); setHistoryEvents([]); setPendingCount(0); setSelectedVisitId('')
       }
     })
     return () => { active = false; listener.subscription.unsubscribe() }
@@ -498,6 +503,13 @@ export default function App() {
           if (cancelled) return
           if (notesResult.error) throw notesResult.error
           setAgendaNotes((notesResult.data ?? []) as AgendaNote[])
+          const folders = await supabase!.from('agenda_note_folders').select('id,name,color,parent_id').order('name')
+          if (cancelled) return
+          if (!folders.error) {
+            const linked = await supabase!.from('agenda_notes').select('id,user_id,title,content,created_at,updated_at,folder_id').order('created_at',{ascending:false})
+            if (cancelled) return
+            if (!linked.error) { setNoteFolders((folders.data ?? []) as NoteFolder[]); setAgendaNotes((linked.data ?? []) as AgendaNote[]); setFolderReady(true) }
+          }
           setPendingCount(readJson<PendingChange[]>(queueKey(userId), []).length + readJson<PendingVisitChange[]>(visitQueueKey(userId), []).length)
           setError('')
           setSyncFailed(false)
@@ -601,16 +613,33 @@ export default function App() {
     setNotice('Registro excluído da Biblioteca.')
   }
 
-  function resetAgendaNoteForm() { setEditingAgendaNoteId(null); setAgendaNoteTitle(''); setAgendaNoteContent(''); setAgendaNoteFormOpen(false) }
-  function editAgendaNote(note: AgendaNote) { setEditingAgendaNoteId(note.id); setAgendaNoteTitle(note.title); setAgendaNoteContent(note.content); setAgendaNoteFormOpen(true) }
+  async function changeFolder(action: 'create'|'edit'|'delete', folder?: NoteFolder) {
+    if (!supabase || !folderReady || !allowed('agenda',action === 'edit' ? 'update' : action)) return
+    if (action === 'delete' && folder) {
+      if (!window.confirm('Excluir pasta vazia? As anotações não serão apagadas.')) return
+      const result = await supabase.from('agenda_note_folders').delete().eq('id',folder.id)
+      if (result.error) { setError('Mova as anotações e subpastas antes de excluir a pasta.'); return }
+      setNoteFolders(current=>current.filter(f=>f.id!==folder.id)); return
+    }
+    const name = window.prompt('Nome da pasta',folder?.name ?? '')?.trim()
+    if (!name || name.length > 100) return
+    const color = window.prompt('Cor da pasta (hexadecimal)',folder?.color ?? '#D4A34F')
+    if (!color || !/^#[0-9a-f]{6}$/i.test(color)) { setError('Informe uma cor hexadecimal válida.'); return }
+    const payload = {name,color}
+    const result = await (folder ? supabase.from('agenda_note_folders').update(payload).eq('id',folder.id) : supabase.from('agenda_note_folders').insert({...payload,user_id:ownerId,parent_id:activeFolder})).select('id,name,color,parent_id').single()
+    if (result.error) {setError(result.error.message);return}
+    setNoteFolders(current=>[...current.filter(f=>f.id!==result.data.id),result.data as NoteFolder])
+  }
+  function resetAgendaNoteForm() { setNoteFolder(activeFolder); setEditingAgendaNoteId(null); setAgendaNoteTitle(''); setAgendaNoteContent(''); setAgendaNoteFormOpen(false) }
+  function editAgendaNote(note: AgendaNote) { setNoteFolder(note.folder_id ?? null); setEditingAgendaNoteId(note.id); setAgendaNoteTitle(note.title); setAgendaNoteContent(note.content); setAgendaNoteFormOpen(true) }
   async function saveAgendaNote(event: FormEvent) {
     event.preventDefault()
     if (!allowed('agenda',editingAgendaNoteId?'update':'create')) { setError('Operação não autorizada.'); return }
     if (!supabase || !userId || !agendaNoteTitle.trim() || !agendaNoteContent.trim()) return
     setAgendaNoteBusy(true); setError('')
     try {
-      const payload = { id: editingAgendaNoteId ?? crypto.randomUUID(), user_id: ownerId, title: agendaNoteTitle.trim(), content: agendaNoteContent.trim() }
-      const result = await (editingAgendaNoteId?supabase.from('agenda_notes').update(payload).eq('id',payload.id):supabase.from('agenda_notes').insert(payload)).select('id,user_id,title,content,created_at,updated_at').single()
+      const payload = { id: editingAgendaNoteId ?? crypto.randomUUID(), user_id: ownerId, title: agendaNoteTitle.trim(), content: agendaNoteContent.trim(), ...(folderReady ? {folder_id:noteFolder} : {}) }
+      const result = await (editingAgendaNoteId?supabase.from('agenda_notes').update(payload).eq('id',payload.id):supabase.from('agenda_notes').insert(payload)).select(folderReady ? 'id,user_id,title,content,created_at,updated_at,folder_id' : 'id,user_id,title,content,created_at,updated_at').single()
       if (result.error) throw result.error
       setAgendaNotes(current => [result.data as AgendaNote, ...current.filter(item => item.id !== payload.id)])
       resetAgendaNoteForm(); setNotice('Anotação salva com sucesso.')
@@ -738,7 +767,7 @@ export default function App() {
       const { data: verified, error: verifyError } = await supabase.auth.getUser()
       if (verifyError || !verified.user) throw verifyError ?? new Error('Não foi possível validar sua conta.')
       // Nunca mantém dados da conta anterior visíveis durante a troca de usuário.
-      setTasks([]); setVisits([]); setVisitTopics([]); setLibraryItems([]); setGeneralLibraryItems([]); setAgendaNotes([]); setHistoryEvents([]); setPendingCount(0); setSelectedVisitId('')
+      setTasks([]); setVisits([]); setVisitTopics([]); setLibraryItems([]); setGeneralLibraryItems([]); setAgendaNotes([]); setNoteFolders([]); setFolderReady(false); setActiveFolder(null); setHistoryEvents([]); setPendingCount(0); setSelectedVisitId('')
       workspaceMemory.clear(); if(verified.user.id===ownerId)migrateUserCacheToSession(verified.user.id)
       setUserEmail(verified.user.email ?? '')
       setUserId(verified.user.id)
@@ -1790,14 +1819,16 @@ export default function App() {
               <label className="library-search"><Search size={17}/><input aria-label="Pesquisar anotações" value={agendaNoteSearch} onChange={e => setAgendaNoteSearch(e.target.value)} placeholder="Buscar anotação pelo título ou conteúdo..."/>{agendaNoteSearch && <button type="button" onClick={() => setAgendaNoteSearch('')} aria-label="Limpar pesquisa"><X size={15}/></button>}</label>
               <button type="button" className="primary-button library-new-button" onClick={() => { if (agendaNoteFormOpen && !editingAgendaNoteId) resetAgendaNoteForm(); else { resetAgendaNoteForm(); setAgendaNoteFormOpen(true) } }}><Plus size={16}/>{agendaNoteFormOpen && !editingAgendaNoteId ? 'Fechar cadastro' : 'Nova anotação'}</button>
             </div>
+            {folderReady ? <div className="library-items"><div className="library-toolbar"><button type="button" className="secondary-button" onClick={()=>{setActiveFolder(noteFolders.find(f=>f.id===activeFolder)?.parent_id ?? null);setAgendaNoteFormOpen(false)}}>Voltar</button><strong>{noteFolders.find(f=>f.id===activeFolder)?.name ?? 'Pastas principais'}</strong><button type="button" className="secondary-button" onClick={()=>void changeFolder('create')}>+ Nova pasta</button></div>{noteFolders.filter(f=>f.parent_id===activeFolder).map(f=><div className="library-item" key={f.id}><div className="library-item-heading"><button type="button" className="library-message-toggle" onClick={()=>{setActiveFolder(f.id);setAgendaNoteFormOpen(false)}}><span style={{color:f.color}}>■</span> {f.name}</button><div className="library-item-actions"><button type="button" className="icon-button" title="Editar pasta" onClick={()=>void changeFolder('edit',f)}><Pencil size={15}/></button><button type="button" className="icon-button danger-icon" title="Excluir pasta" onClick={()=>void changeFolder('delete',f)}><Trash2 size={15}/></button></div></div></div>)}</div> : <small>Pastas aguardando configuração do banco de dados.</small>}
             {agendaNoteFormOpen && <form className="library-editor" onSubmit={saveAgendaNote}>
               <div className="library-editor-title"><div><span>{editingAgendaNoteId ? 'EDIÇÃO' : 'NOVO REGISTRO'}</span><h3>{editingAgendaNoteId ? 'Editar anotação' : 'Cadastrar anotação'}</h3></div><button type="button" className="icon-button" onClick={resetAgendaNoteForm} aria-label="Fechar formulário"><X size={17}/></button></div>
+              {folderReady && <label>Pasta<select value={noteFolder ?? ""} onChange={e=>setNoteFolder(e.target.value || null)}><option value="">Sem pasta</option>{noteFolders.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>}
               <label>Título da anotação<input required value={agendaNoteTitle} onChange={e => setAgendaNoteTitle(e.target.value)} placeholder="Ex.: Orientações sobre determinado processo"/></label>
               <div className="wide notes-field"><span className="notes-field-title">Conteúdo da anotação</span><div className="notes-toolbar"><button type="button" className="format-button" onMouseDown={e => e.preventDefault()} onClick={() => applyBoldToNotes(agendaNoteContentRef, agendaNoteContent, setAgendaNoteContent)}><strong>B</strong> Negrito</button><button type="button" className="format-button highlight-format" onMouseDown={e => e.preventDefault()} onClick={() => applyHighlightToNotes(agendaNoteContentRef, agendaNoteContent, setAgendaNoteContent)}>Marca-texto</button><button type="button" className="format-button" title="Título" onMouseDown={e => e.preventDefault()} onClick={() => applyStructureToNotes(agendaNoteContentRef, 'formatBlock', 'h2', setAgendaNoteContent)}>Título</button><button type="button" className="format-button" title="Subtítulo" onMouseDown={e => e.preventDefault()} onClick={() => applyStructureToNotes(agendaNoteContentRef, 'formatBlock', 'h3', setAgendaNoteContent)}>Subtítulo</button><button type="button" className="format-button" title="Lista com marcadores" onMouseDown={e => e.preventDefault()} onClick={() => applyStructureToNotes(agendaNoteContentRef, 'insertUnorderedList', undefined, setAgendaNoteContent)}>• Lista</button><button type="button" className="format-button" title="Lista numerada" onMouseDown={e => e.preventDefault()} onClick={() => applyStructureToNotes(agendaNoteContentRef, 'insertOrderedList', undefined, setAgendaNoteContent)}>1. Lista</button><small>Enter cria uma nova linha. Use os botões para organizar títulos e listas.</small></div><RichNotesEditor editorRef={agendaNoteContentRef} value={agendaNoteContent} onChange={setAgendaNoteContent} placeholder="Digite o conteúdo..."/></div>
               <div className="library-editor-actions"><button className="primary-button" type="submit" disabled={agendaNoteBusy || !agendaNoteTitle.trim() || !agendaNoteContent.trim()}><Save size={15}/>{agendaNoteBusy ? 'Salvando...' : editingAgendaNoteId ? 'Salvar alterações' : 'Salvar anotação'}</button><button type="button" className="secondary-button" onClick={resetAgendaNoteForm}>Cancelar</button></div>
             </form>}
-            <div className="library-list-heading"><div><h3>Suas anotações</h3><p>Os registros ficam guardados na sua conta, separados das reuniões e atividades.</p></div><span>{agendaNotes.filter(note => (note.title + ' ' + note.content).toLocaleLowerCase('pt-BR').includes(agendaNoteSearch.toLocaleLowerCase('pt-BR'))).length} resultado(s)</span></div>
-            <div className="library-items">{agendaNotes.filter(note => (note.title + ' ' + note.content).toLocaleLowerCase('pt-BR').includes(agendaNoteSearch.toLocaleLowerCase('pt-BR'))).length === 0 ? <div className="library-empty"><div><BookOpen size={25}/></div><strong>{agendaNoteSearch ? 'Nenhuma anotação encontrada' : 'Você ainda não tem anotações'}</strong><span>{agendaNoteSearch ? 'Tente buscar por outro termo.' : 'Cadastre aqui conhecimentos e orientações que não são pautas de reunião. Eles ficarão disponíveis para consulta sempre que precisar.'}</span>{!agendaNoteSearch && <button type="button" className="secondary-button" onClick={() => setAgendaNoteFormOpen(true)}><Plus size={15}/> Criar primeira anotação</button>}</div> : agendaNotes.filter(note => (note.title + ' ' + note.content).toLocaleLowerCase('pt-BR').includes(agendaNoteSearch.toLocaleLowerCase('pt-BR'))).map(note => <article className="library-item" key={note.id}>
+            <div className="library-list-heading"><div><h3>Suas anotações</h3><p>Os registros ficam guardados na sua conta, separados das reuniões e atividades.</p></div><span>{agendaNotes.filter(note => (!folderReady || !!agendaNoteSearch || (note.folder_id ?? null) === activeFolder) && (note.title + ' ' + note.content).toLocaleLowerCase('pt-BR').includes(agendaNoteSearch.toLocaleLowerCase('pt-BR'))).length} resultado(s)</span></div>
+            <div className="library-items">{agendaNotes.filter(note => (!folderReady || !!agendaNoteSearch || (note.folder_id ?? null) === activeFolder) && (note.title + ' ' + note.content).toLocaleLowerCase('pt-BR').includes(agendaNoteSearch.toLocaleLowerCase('pt-BR'))).length === 0 ? <div className="library-empty"><div><BookOpen size={25}/></div><strong>{agendaNoteSearch ? 'Nenhuma anotação encontrada' : 'Você ainda não tem anotações'}</strong><span>{agendaNoteSearch ? 'Tente buscar por outro termo.' : 'Cadastre aqui conhecimentos e orientações que não são pautas de reunião. Eles ficarão disponíveis para consulta sempre que precisar.'}</span>{!agendaNoteSearch && <button type="button" className="secondary-button" onClick={() => {resetAgendaNoteForm();setAgendaNoteFormOpen(true)}}><Plus size={15}/> Criar primeira anotação</button>}</div> : agendaNotes.filter(note => (!folderReady || !!agendaNoteSearch || (note.folder_id ?? null) === activeFolder) && (note.title + ' ' + note.content).toLocaleLowerCase('pt-BR').includes(agendaNoteSearch.toLocaleLowerCase('pt-BR'))).map(note => <article className="library-item" key={note.id}>
               <div className="library-item-heading"><div className="library-item-title"><button type="button" className="library-message-toggle" aria-expanded={expandedAgendaNoteId === note.id} onClick={() => setExpandedAgendaNoteId(expandedAgendaNoteId === note.id ? null : note.id)}>{note.title}<span>{expandedAgendaNoteId === note.id ? 'Ocultar anotação' : 'Ver anotação'}</span></button></div><div className="library-item-actions"><button type="button" className="icon-button" title="Editar anotação" aria-label={'Editar ' + note.title} onClick={() => editAgendaNote(note)}><Pencil size={15}/></button><button type="button" className="icon-button danger-icon" title="Excluir anotação" aria-label={'Excluir ' + note.title} onClick={() => deleteAgendaNote(note)}><Trash2 size={15}/></button></div></div>
               {expandedAgendaNoteId === note.id && <div className="rich-notes-preview" dangerouslySetInnerHTML={{ __html: safeRichHtml(note.content) }} />}
             </article>)}</div>
