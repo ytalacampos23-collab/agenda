@@ -639,7 +639,7 @@ export default function App() {
     setAgendaNoteBusy(true); setError('')
     try {
       const payload = { id: editingAgendaNoteId ?? crypto.randomUUID(), user_id: ownerId, title: agendaNoteTitle.trim(), content: agendaNoteContent.trim(), ...(folderReady ? {folder_id:noteFolder} : {}) }
-      const result = await (editingAgendaNoteId?supabase.from('agenda_notes').update(payload).eq('id',payload.id):supabase.from('agenda_notes').insert(payload)).select(folderReady ? 'id,user_id,title,content,created_at,updated_at,folder_id' : 'id,user_id,title,content,created_at,updated_at').single()
+      const result = await (editingAgendaNoteId?supabase.from('agenda_notes').update(payload).eq('id',payload.id):supabase.from('agenda_notes').insert(payload)).select('*').single()
       if (result.error) throw result.error
       setAgendaNotes(current => [result.data as AgendaNote, ...current.filter(item => item.id !== payload.id)])
       resetAgendaNoteForm(); setNotice('Anotação salva com sucesso.')
